@@ -150,13 +150,7 @@ trait ProcurementTenders
 
     public function procurementBidComparison(int $actor, int $rfq): array
     {
-        $q = $this->one('SELECT store_id,deadline<=UTC_TIMESTAMP() AS closed FROM procurement_rfqs WHERE id=?',[$rfq]);
-        if (!$q || !$this->procurementStoreForDuty($actor,(int)$q['store_id'],'purchaser')) {
-            throw new RuleViolation('未找到该询价单。');
-        }
-        if (!$q['closed']) {
-            throw new RuleViolation('截止前报价密封。');
-        }
+        $this->requireOpenBids($actor, $rfq);
         $bids = $this->rows("SELECT b.*,s.name AS supplier,
             (b.late=0 AND b.revision=(SELECT MAX(b2.revision) FROM procurement_bids b2
              WHERE b2.rfq_id=b.rfq_id AND b2.shop_id=b.shop_id AND b2.late=0)) AS eligible
@@ -169,5 +163,27 @@ trait ProcurementTenders
                 WHERE bl.bid_id=? ORDER BY bl.line_no',[$rfq,$bid['id']]);
         }
         return $bids;
+    }
+
+    public function procurementTenderCoverage(int $actor, int $rfq): array
+    {
+        $this->requireOpenBids($actor, $rfq);
+        return [
+            'lines' => $this->rows('SELECT line_no,specification FROM procurement_rfq_lines WHERE rfq_id=? ORDER BY line_no', [$rfq]),
+            'unquoted' => $this->rows('SELECT sh.name AS supplier FROM procurement_invites i JOIN shops sh ON sh.id=i.shop_id
+                WHERE i.rfq_id=? AND NOT EXISTS (SELECT 1 FROM procurement_bids b
+                    WHERE b.rfq_id=i.rfq_id AND b.shop_id=i.shop_id AND b.late=0) ORDER BY sh.name,sh.id', [$rfq]),
+        ];
+    }
+
+    private function requireOpenBids(int $actor, int $rfq): void
+    {
+        $q = $this->one('SELECT store_id,deadline<=UTC_TIMESTAMP() AS closed FROM procurement_rfqs WHERE id=?', [$rfq]);
+        if (!$q || !$this->procurementStoreForDuty($actor, (int) $q['store_id'], 'purchaser')) {
+            throw new RuleViolation('未找到该询价单。');
+        }
+        if (!$q['closed']) {
+            throw new RuleViolation('截止前报价密封。');
+        }
     }
 }

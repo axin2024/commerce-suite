@@ -263,6 +263,7 @@ try {
     $bidNorth = $app->submitProcurementBid($north,$rfq,0,[1=>$a,2=>$a],0);
     $bidPond = $app->submitProcurementBid($pond,$rfq,0,[1=>$b,2=>$b],1500);
     denied(fn() => $app->procurementBidComparison($buyer,$rfq), 'responses sealed before deadline');
+    denied(fn() => $app->procurementTenderCoverage($buyer,$rfq), 'supplier coverage also sealed before deadline');
     denied(fn() => $app->submitProcurementBid($pond,$rfq,1,[1=>$a,2=>$a],0), 'supplier cannot quote a competitor SKU');
     denied(fn() => $app->submitProcurementBid($north,$rfq,0,[1=>$a,2=>$a],0), 'stale supplier revision rejected');
     $db->prepare('UPDATE procurement_rfqs SET deadline=UTC_TIMESTAMP() WHERE id=?')->execute([$rfq]);
@@ -271,7 +272,15 @@ try {
     same([$bidNorth,$bidPond,$late],array_map('intval',array_column($compared,'id')), 'two eligible bids ordered by value then late archive');
     same([90000,101500,90500],array_map('intval',array_column($compared,'total_minor')), 'aggregate same SKU for tier and freeze freight');
     same([1,1,0],array_map('intval',array_column($compared,'eligible')), 'late revision never replaces on-time bid');
+    same([], $app->procurementTenderCoverage($buyer,$rfq)['unquoted'], 'on-time bids cover both invited suppliers');
     denied(fn() => $app->procurementBidComparison($otherBuyer,$rfq), 'cross-store read remains denied after opening');
+    denied(fn() => $app->procurementTenderCoverage($otherBuyer,$rfq), 'cross-store buyer cannot read supplier coverage');
+    $missingRfq = $app->openProcurementTender($buyer,$storeEast,'到店询报价覆盖','2099-12-31 00:00:00',$needs,[$northShop,$pondShop]);
+    $db->prepare('UPDATE procurement_rfqs SET deadline=UTC_TIMESTAMP() WHERE id=?')->execute([$missingRfq]);
+    $app->submitProcurementBid($north,$missingRfq,0,[1=>$a,2=>$a],0);
+    $coverage = $app->procurementTenderCoverage($buyer,$missingRfq);
+    same(['首批供货','次批供货'],array_column($coverage['lines'],'specification'),'coverage tracks each requested line');
+    same(['北仓','池畔'],array_column($coverage['unquoted'],'supplier'),'late-only and absent bids are both unquoted');
     $raceRfq = $app->openProcurementTender($buyer,$storeEast,'补充采购','2099-12-31 00:00:00',$needs,[$northShop]);
     $raceBid = $app->submitProcurementBid($north,$raceRfq,0,[1=>$a,2=>$a],0);
 } finally {

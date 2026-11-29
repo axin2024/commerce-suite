@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
 const { chromium } = require(process.env.COMMERCE_TEST_PLAYWRIGHT || 'playwright');
 
@@ -233,6 +234,32 @@ async function compareAndTrace(browser, width, fixture) {
     return {width, sorted_totals: [90000, 90600], awarded_bid: fixture.awarded_bid, order: fixture.order, receipt: fixture.receipt, accepted: 60};
   } finally {
     await receiver.context().close();
+  }
+}
+
+async function verifyQuoteCoverage(browser, width, fixture) {
+  const page = await browser.newPage({viewport: {width, height: 900}});
+  try {
+    await signIn(page, 'buyer@example.test', 'CommerceDemo-2026');
+    await page.goto(new URL(`/?page=procurement&store=${fixture.store}`, origin).href);
+    const mixed = page.getByRole('region', {name: `询价 ${fixture.mixed} 报价对比`, exact: true});
+    const priced = mixed.getByRole('row').filter({hasText: `报价 #${fixture.bid}`});
+    assert.deepEqual(await priced.locator('td').allTextContents().then(cells => cells.slice(1, 4)), ['¥900.00', '¥6.00', '¥906.00']);
+    const missing = mixed.getByRole('row').filter({hasText: '池畔工房'});
+    assert.deepEqual(await missing.locator('li').allTextContents(), ['一批 · 未报价', '二批 · 未报价']);
+    assert.deepEqual(await missing.locator('td').allTextContents().then(cells => cells.slice(1)), ['未报价', '未报价', '未报价', '无有效报价']);
+    assert.equal(await missing.getByRole('link').count(), 0);
+    const overdue = page.getByRole('region', {name: `询价 ${fixture.late} 报价对比`, exact: true});
+    assert.equal(await overdue.getByRole('cell', {name: '无有效报价', exact: true}).count(), 2);
+    assert.equal(await overdue.getByRole('link').count(), 0);
+    await page.locator(`#bid-${fixture.archived}`).getByText(/迟到归档/).waitFor();
+    await fit(page);
+    await screenshot(mixed, 'quote-coverage', width);
+    await press(page, priced.getByRole('link', {name: '查看并授标', exact: true}));
+    assert.equal(new URL(page.url()).hash, '#bid-' + fixture.bid);
+    return {width, rfq: fixture.mixed, priced: fixture.bid, missing_supplier: '池畔工房', late_archive: fixture.archived};
+  } finally {
+    await page.context().close();
   }
 }
 
@@ -553,6 +580,8 @@ async function run() {
     const fixture = process.argv[3] ? JSON.parse(process.argv[3]) : null;
     const proof = [];
     const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
+    const quotes = process.env.COMMERCE_TEST_QUOTE_COVERAGE ?
+      JSON.parse(execFileSync('php', ['-d', 'extension=pdo_mysql', join(__dirname, 'v3-quote-coverage.php')], {encoding: 'utf8'})) : null;
     for (const width of [1440, 390]) {
       if (process.env.COMMERCE_TEST_SCOPE_BROWSER) {
         proof.push(await verifyProcurementScope(browser, width, fixture));
@@ -562,6 +591,8 @@ async function run() {
         proof.push(await verifyProcurementApproval(browser, width, fixture.approvals[width === 1440 ? 0 : 1]));
       } else if (process.env.COMMERCE_TEST_RETURN_BROWSER) {
         proof.push(await verifyReturnLedger(browser, width, fixture));
+      } else if (quotes) {
+        proof.push(await verifyQuoteCoverage(browser, width, quotes));
       } else if (process.env.COMMERCE_TEST_FULFILLMENT) {
         proof.push(await verifyFulfillment(browser, width));
       } else if (process.env.COMMERCE_TEST_SHOP_REVIEW) {

@@ -113,24 +113,27 @@ try {
         $bids = $app->procurementBidComparison($id, (int) $tender['id']);
         $currentBids = array_filter($bids, static fn(array $bid): bool => (bool) $bid['eligible']);
         $tenderId = (int) $tender['id'];
+        $coverage = $app->procurementTenderCoverage($id, $tenderId);
         ?>
     <?php if (!$currentBids): ?>
         <p class="muted">暂无可授标报价。</p>
-    <?php else: ?>
+    <?php endif; ?>
         <div class="table-wrap bid-compare" tabindex="0" role="region" aria-label="询价 <?= $tenderId ?> 报价对比">
             <table>
-                <caption>询价 #<?= $tenderId ?> · 有效报价（按到店总额排序）</caption>
+                <caption>询价 #<?= $tenderId ?> · 受邀供应商报价（有效报价按到店总额排序）</caption>
                 <thead><tr>
                     <th scope="col">供应商</th><th scope="col">规格与含税单价</th><th scope="col">商品小计</th><th scope="col">到店运费</th>
                     <th scope="col">到店总额</th><th scope="col">办理</th>
                 </tr></thead>
                 <tbody>
                 <?php foreach ($currentBids as $bid): ?>
+                    <?php $quotedLines = array_column($bid['lines'], null, 'line_no'); ?>
                     <tr>
                         <th scope="row"><?= e($bid['supplier']) ?> <small>报价 #<?= e($bid['id']) ?></small></th>
                         <td class="bid-specifications"><ul>
-                            <?php foreach ($bid['lines'] as $line): ?>
-                                <li><?= e($line['specification']) ?> · <?= cash($line['price_minor']) ?> / 件</li>
+                            <?php foreach ($coverage['lines'] as $line): ?>
+                                <?php $quoteLine = $quotedLines[$line['line_no']] ?? null; ?>
+                                <li><?= e($line['specification']) ?> · <?= $quoteLine ? cash($quoteLine['price_minor']) . ' / 件' : '未报价' ?></li>
                             <?php endforeach; ?>
                         </ul></td>
                         <td><?= cash($bid['total_minor'] - $bid['freight_minor']) ?></td>
@@ -139,10 +142,18 @@ try {
                         <td><a href="#bid-<?= e($bid['id']) ?>">查看并授标</a></td>
                     </tr>
                 <?php endforeach; ?>
+                <?php foreach ($coverage['unquoted'] as $entry): ?>
+                    <tr>
+                        <th scope="row"><?= e($entry['supplier']) ?></th>
+                        <td class="bid-specifications"><ul>
+                            <?php foreach ($coverage['lines'] as $line): ?><li><?= e($line['specification']) ?> · 未报价</li><?php endforeach; ?>
+                        </ul></td>
+                        <td>未报价</td><td>未报价</td><td>未报价</td><td>无有效报价</td>
+                    </tr>
+                <?php endforeach; ?>
                 </tbody>
             </table>
         </div>
-    <?php endif; ?>
     <?php foreach ($bids as $bid): ?>
     <div class="bid-record" id="bid-<?= e($bid['id']) ?>" tabindex="-1">
     <p><?= e($bid['supplier']) ?> · 报价 #<?= e($bid['id']) ?> · 版 <?= e($bid['revision']) ?> · 运费 <?= cash($bid['freight_minor']) ?>
