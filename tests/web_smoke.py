@@ -60,6 +60,60 @@ def verify_catalog_variants(catalog, red_id, blue_id, red_sku, blue_sku, evidenc
     print("FR-02 browser: the selected variant updates current price, available stock and the cart on desktop and phone.")
 
 
+def verify_supplier_price_book(company, product, quote_date, future_from, future_until, evidence):
+    from pathlib import Path
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel=os.getenv("COMMERCE_BROWSER_CHANNEL", "chrome"))
+        for width in (1440, 390):
+            page = browser.new_page(viewport={"width": width, "height": 850})
+            try:
+                page.goto(BASE + "/?page=account")
+                login = page.locator("form").filter(has=page.get_by_role("button", name="登录", exact=True))
+                login.get_by_label("邮箱").fill("north@example.test")
+                login.get_by_label("密码").fill("CommerceDemo-2026")
+                login.get_by_role("button", name="登录", exact=True).press("Enter")
+                page.wait_for_url(BASE + "/?page=home")
+                page.goto(BASE + "/?page=account")
+                expect(page.get_by_role("heading", name="north@example.test", exact=True)).to_be_visible()
+                page.goto(BASE + "/?page=procurement")
+                filters = page.get_by_role("region", name="查询协议价目")
+                filters.get_by_label("签约企业").select_option(company)
+                filters.get_by_label("商品规格").select_option(product)
+                filters.get_by_role("button", name="查看协议价目").press("Enter")
+                table = page.locator("#supplier-agreements")
+                expect(table.get_by_role("heading", name=re.compile(r"价目验收.*NORTH-01"))).to_be_visible()
+                current = table.get_by_role("region", name="现行价目 v2", exact=True)
+                expect(current.get_by_role("row", name=re.compile(r"100–200 件.*¥9\.00"))).to_be_visible()
+                history = table.get_by_role("region", name="历史价目", exact=True)
+                expect(history.get_by_text("已过期", exact=False)).to_be_visible()
+                expect(history.get_by_role("region", name="历史价目 v1").get_by_text("¥11.00")).to_be_visible()
+                filters.get_by_label("试算数量").fill("100")
+                filters.get_by_label("试算日期").fill(quote_date)
+                filters.get_by_role("button", name="试算当前协议").press("Enter")
+                preview = filters.get_by_role("region", name="试算结果")
+                expect(preview.get_by_text("协议版 2 · 100–200 件 · 单价 ¥9.00", exact=False)).to_be_visible()
+                preview.screenshot(path=Path(evidence) / f"agreement-preview-{width}.png")
+                if width == 1440:
+                    publish = page.get_by_role("region", name="发布协议版本")
+                    expect(publish.get_by_text("基于 v2 发布新版")).to_be_visible()
+                    publish.get_by_label("起始日").fill(future_from)
+                    publish.get_by_label("截止日").fill(future_until)
+                    publish.locator("textarea").fill("1,99,0,1000\n100,200,0,850")
+                    publish.get_by_role("button", name="发布协议价").press("Enter")
+                    expect(page.get_by_text("企业协议价已发布", exact=False)).to_be_visible()
+                    expect(publish.get_by_text("基于 v3 发布新版")).to_be_visible()
+                scheduled = table.get_by_role("region", name="待生效价目 v3", exact=True)
+                expect(scheduled.get_by_role("row", name=re.compile(r"100–200 件.*¥8\.50"))).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                table.screenshot(path=Path(evidence) / f"agreement-book-{width}.png")
+            finally:
+                page.close()
+        browser.close()
+    print("R2 browser: published v3 and read it on a fresh device, with current v2, historical v1 and the quantity/date quote intact.")
+
+
 def webhook(payload, timestamp=None, signature=None, endpoint="payment-webhook.php", secret=SANDBOX_SECRET,
             abandon_response=False):
     body = json.dumps(payload, separators=(",", ":")).encode()
@@ -126,11 +180,13 @@ authorized = buyer.submit(procurement, "procurement_supplier", company=company_i
 assert "北仓选物（已签约）" in authorized
 assert "池畔工房（已签约）" in buyer.submit(procurement, "procurement_supplier", company=company_id, shop=second_supplier, enabled=1)
 pricing_fields = {"company": company_id, "product": part_a, "revision": 0, "from": "2020-01-01", "until": "2099-12-31"}
-conflict = north.submit(procurement, "procurement_pricing", **pricing_fields, tiers="1,100,0,1000\n100,200,0,900")
+north_pricing = f"{procurement}&preview_company={company_id}&preview_sku={part_a}"
+pond_pricing = f"{procurement}&preview_company={company_id}&preview_sku={part_b}"
+conflict = north.submit(north_pricing, "procurement_pricing", **pricing_fields, tiers="1,100,0,1000\n100,200,0,900")
 assert "1–100 与 100–200" in conflict
-published = north.submit(procurement, "procurement_pricing", **pricing_fields, tiers="1,99,0,1000\n100,200,0,900")
+published = north.submit(north_pricing, "procurement_pricing", **pricing_fields, tiers="1,99,0,1000\n100,200,0,900")
 assert "企业协议价已发布" in published
-assert "企业协议价已发布" in pond.submit(procurement, "procurement_pricing", **{**pricing_fields, "product": part_b},
+assert "企业协议价已发布" in pond.submit(pond_pricing, "procurement_pricing", **{**pricing_fields, "product": part_b},
                                       tiers="1,99,0,1000\n100,200,0,900")
 priced = buyer.load(f"{procurement}&store={store_id}&product={part_a}&quantity=100&date=2027-01-01")
 assert "协议版 1 · 数量 100 · 单价 ¥9.00 · 总价 ¥900.00" in priced
@@ -883,3 +939,20 @@ else:
     raise AssertionError("revoked receiver retained order access")
 preview_page = north.load(f"{procurement}&preview_company={company_id}&preview_sku={part_a}&quantity=100&date=2027-01-01")
 assert "100–200 件 · 单价 ¥9.00" in preview_page
+if price_book_evidence := os.getenv("COMMERCE_TEST_AGREEMENT_EVIDENCE"):
+    assert "采购法人已登记" in admin.submit(procurement, "procurement_company", code="PRICE-" + corp_key,
+                                   billing_name="价目验收-" + corp_key, email="buyer@example.test")
+    pricing_company = extract(forms(buyer.load(procurement), "procurement_store")[-1], "company")
+    assert "价目录入门店" in buyer.submit(procurement, "procurement_store", company=pricing_company,
+                                    code="PRICE", name="价目录入门店", center="运营", address="示例路8号")
+    assert "已签约" in buyer.submit(procurement, "procurement_supplier", company=pricing_company, shop=supplier_id, enabled=1)
+    today = datetime.now(timezone.utc).date()
+    dates = {key: (today + timedelta(days=days)).isoformat() for key, days in
+             {"old_from": -90, "old_to": -31, "active_from": -30, "active_to": 9, "future_from": 10, "future_to": 60}.items()}
+    author = {"company": pricing_company, "product": part_a}
+    evidence_pricing = f"{procurement}&preview_company={pricing_company}&preview_sku={part_a}"
+    assert "企业协议价已发布" in north.submit(evidence_pricing, "procurement_pricing", **author, revision=0,
+                                         **{"from": dates["old_from"], "until": dates["old_to"]}, tiers="1,200,0,1100")
+    assert "企业协议价已发布" in north.submit(evidence_pricing, "procurement_pricing", **author, revision=1,
+                                         **{"from": dates["active_from"], "until": dates["active_to"]}, tiers="1,99,0,1000\n100,200,0,900")
+    verify_supplier_price_book(pricing_company, part_a, today.isoformat(), dates["future_from"], dates["future_to"], price_book_evidence)

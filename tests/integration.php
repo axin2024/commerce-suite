@@ -230,8 +230,23 @@ $v2 = $app->publishProcurementPricing($north,$company,$a,1,'2027-02-01','2027-02
 same($agreement,(int)$quoteAt($buyer,100,'2027-01-31')['agreement_id'], 'future contract leaves current date untouched');
 same($v2,(int)$quoteAt($buyer,100,'2027-02-28')['agreement_id'], 'replacement contract inclusive end date');
 denied(fn() => $quoteAt($buyer,100,'2027-03-01'), 'expired revision does not revive older contract');
+$db->exec('SET timestamp=' . strtotime('2027-01-15 12:00:00 UTC'));
+try {
+    $catalogBook = $app->procurementSupplierPriceBook($north,$company,$a);
+    same([2,[$agreement],[$v2],[]],[$catalogBook['latest_revision'],array_column($catalogBook['groups']['active'],'id'),
+        array_column($catalogBook['groups']['scheduled'],'id'),$catalogBook['groups']['history']], 'Seller sees the effective and scheduled agreement separately');
+    same([1000,900],array_column($catalogBook['groups']['active'][0]['tiers'],'price_minor'), 'Active table shows both priority tiers in quantity order');
+    $db->exec('SET timestamp=' . strtotime('2027-03-01 12:00:00 UTC'));
+    $catalogBook = $app->procurementSupplierPriceBook($north,$company,$a);
+    same([[],[$v2,$agreement],[true,false]],[$catalogBook['groups']['active'],array_column($catalogBook['groups']['history'],'id'),
+        array_column($catalogBook['groups']['history'],'expired')], 'Expired replacement and superseded older prices remain historical');
+    denied(fn() => $app->procurementSupplierPriceBook($pond,$company,$a), 'Different merchant cannot view contract tiers');
+} finally {
+    $db->exec('SET timestamp=DEFAULT');
+}
 $app->authorizeProcurementSupplier($buyer,$company,$northShop,false);
 denied(fn() => $quoteAt($buyer,100,'2027-01-02'), 'revoked supplier contract cannot be used');
+denied(fn() => $app->procurementSupplierPriceBook($north,$company,$a), 'Revoked supplier cannot view contract history');
 same($a, $app->reviewSku($admin, $redRelease, true), 'approval replay returns the same SKU');
 $cupRelease = $app->submitSku($pond, 0, "P-$tag", '池畔早餐杯', 8000, 10, $home, '池畔陶瓷', '湖蓝', '300ml', true, true);
 $b = $app->reviewSku($admin, $cupRelease, true);

@@ -276,6 +276,9 @@ try {
                     redirect($next);
                 case 'procurement_pricing':
                     $next = 'procurement';
+                    $pricingCompany = number('company');
+                    $pricingProduct = number('product');
+                    $nextParams = ['preview_company'=>$pricingCompany,'preview_sku'=>$pricingProduct,'sku_search'=>input('sku_search')];
                     $tiers = [];
                     foreach (preg_split('/\R/', trim(input('tiers'))) as $line) {
                         if (!preg_match('/^\s*([0-9]{1,7})\s*,\s*([0-9]{1,7})\s*,\s*([0-9]{1,5})\s*,\s*([0-9]{1,9})\s*$/D', $line, $m)) {
@@ -286,10 +289,10 @@ try {
                             throw new RuleViolation('最多填写 64 行阶梯。');
                         }
                     }
-                    $app->publishProcurementPricing($id, number('company'), number('product'), number('revision', 0),
+                    $app->publishProcurementPricing($id, $pricingCompany, $pricingProduct, number('revision', 0),
                         input('from'), input('until'), $tiers);
                     $_SESSION['notice'] = '企业协议价已发布。';
-                    redirect($next);
+                    redirect($next,$nextParams);
                 case 'procurement_store':
                     $next = 'procurement';
                     $app->addProcurementStore($id, number('company'), input('code'), input('name'), input('center'), input('address'));

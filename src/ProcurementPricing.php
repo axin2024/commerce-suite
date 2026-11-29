@@ -38,6 +38,55 @@ trait ProcurementPricing
         return $this->procurementQuote((int)$scope['manager_id'],(int)$scope['id'],$product,$qty,$date);
     }
 
+    public function procurementSupplierPriceBook(int $actor, int $company, int $product, int $before = PHP_INT_MAX): array
+    {
+        $shop = $this->shopActor($actor,'catalog');
+        $scope = $this->one("SELECT c.billing_name,p.name,p.sku,p.status,UTC_TIMESTAMP() utc,COALESCE(bs.time_zone,'UTC') zone
+            FROM procurement_suppliers s JOIN procurement_companies c ON c.id=s.company_id
+            JOIN products p ON p.shop_id=s.shop_id LEFT JOIN procurement_billing_settings bs ON bs.company_id=c.id
+            WHERE s.company_id=? AND s.shop_id=? AND p.id=? AND s.enabled=1",[$company,$shop['shop_id'],$product]);
+        if (!$scope) {
+            throw new RuleViolation('该企业或 SKU 当前不可查看。',404);
+        }
+        $day = (new DateTimeImmutable($scope['utc'],new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($scope['zone']))->format('Y-m-d');
+        $authorized = 'FROM procurement_agreements a JOIN products p ON p.id=a.product_id
+            JOIN procurement_suppliers s ON s.shop_id=p.shop_id AND s.company_id=a.company_id AND s.enabled=1
+            WHERE a.company_id=? AND a.product_id=? AND s.shop_id=?';
+        $identity = [$company,$product,$shop['shop_id']];
+        $latest = $this->one("SELECT MAX(a.revision) revision $authorized",$identity);
+        $candidate = $this->one("SELECT a.id,a.revision,a.valid_from,a.valid_until $authorized
+            AND a.valid_from<=? ORDER BY a.valid_from DESC,a.id DESC LIMIT 1",[...$identity,$day]);
+        $active = $candidate && $candidate['valid_until'] >= $day ? $candidate : null;
+        $others = $this->rows("SELECT a.id,a.revision,a.valid_from,a.valid_until $authorized
+            AND a.revision<? AND a.id<>? ORDER BY a.revision DESC LIMIT 13",[...$identity,$before,$active['id'] ?? 0]);
+        $otherVersions = array_slice($others,0,12);
+        $versions = $active ? [$active,...$otherVersions] : $otherVersions;
+        $tiers = [];
+        if ($versions) {
+            $versionIds = array_column($versions,'id');
+            $slots = implode(',',array_fill(0,count($versionIds),'?'));
+            foreach ($this->rows("SELECT t.agreement_id,t.quantity_min,t.quantity_max,t.priority,t.price_minor
+                FROM procurement_price_tiers t JOIN procurement_agreements a ON a.id=t.agreement_id
+                JOIN products p ON p.id=a.product_id JOIN procurement_suppliers s ON s.shop_id=p.shop_id AND s.company_id=a.company_id AND s.enabled=1
+                WHERE a.company_id=? AND a.product_id=? AND s.shop_id=? AND t.agreement_id IN ($slots)
+                ORDER BY t.quantity_min,t.quantity_max,t.priority DESC",[...$identity,...$versionIds]) as $tier) {
+                $tiers[$tier['agreement_id']][] = $tier;
+            }
+        }
+        $groups = ['active'=>[],'scheduled'=>[],'history'=>[]];
+        foreach ($versions as $version) {
+            $status = match (true) {
+                $version['id'] === ($active['id'] ?? null) => 'active',
+                $version['valid_from'] > $day => 'scheduled',
+                default => 'history',
+            };
+            $groups[$status][] = $version+['tiers'=>$tiers[$version['id']] ?? [],
+                'expired'=>$version['valid_until'] < $day];
+        }
+        return ['product'=>$scope,'date'=>$day,'latest_revision'=>(int)($latest['revision'] ?? 0),'groups'=>$groups,
+            'next_before'=>count($others)>12 ? end($otherVersions)['revision'] : null];
+    }
+
     public function procurementStoreCatalog(int $actor, int $store,string $term=''): array
     {
         return $this->rows("SELECT p.id,p.sku,p.name,sh.name AS supplier,MAX(a.revision) AS revision

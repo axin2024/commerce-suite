@@ -24,31 +24,7 @@
 <?php $companies = $app->procurementSupplierAccounts($id); if (!$companies): ?>
 <p>尚未获得企业签约授权。</p>
 <?php else: $supplierCatalog = $app->procurementMerchantSkus($id,$skuSearch); ?>
-<form method="get" action="/"><?= field('page','procurement') ?><label>查询 SKU 或商品名称
-<input name="sku_search" value="<?= e($skuSearch) ?>"></label><button>查找商品</button></form>
-<?php form('procurement_pricing'); ?>
-<label>签约企业 <select name="company"><?php foreach ($companies as $company): ?>
-<option value="<?= e($company['id']) ?>"><?= e($company['billing_name']) ?></option>
-<?php endforeach; ?></select></label>
-<label>SKU <select name="product"><?php foreach ($supplierCatalog as $p): if ($p['status'] !== 'active') continue; ?>
-<option value="<?= e($p['id']) ?>"><?= e($p['sku']) ?> · <?= e($p['name']) ?></option>
-<?php endforeach; ?></select></label>
-<label>基版号（首次填 0）<input type="number" name="revision" min="0" required value="0"></label>
-<label>起始日 <input type="date" name="from" required></label>
-<label>截止日 <input type="date" name="until" required></label>
-<label>每行填数量下限,上限,优先级,单价（分）<textarea name="tiers" required placeholder="1,99,0,1000&#10;100,1000000,0,900"></textarea></label>
-<button>发布协议价</button></form>
-<form method="get" action="/"><?= field('page','procurement'),field('sku_search',$skuSearch) ?>
-<label>试算企业 <select name="preview_company"><?php foreach ($companies as $c): ?><option value="<?= e($c['id']) ?>"><?= e($c['billing_name']) ?></option><?php endforeach; ?></select></label>
-<label>SKU <select name="preview_sku"><?php foreach ($supplierCatalog as $p): ?><option value="<?= e($p['id']) ?>"><?= e($p['sku']) ?></option><?php endforeach; ?></select></label>
-<label>试算数量 <input type="number" required min="1" name="quantity"></label><label>日期 <input type="date" required name="date" value="<?= e(gmdate('Y-m-d')) ?>"></label>
-<button>试算当前协议</button></form>
-<?php if (isset($_GET['preview_company'])): try {
-    $preview = $app->procurementSupplierPreview($id,(int)filter_var($_GET['preview_company'],FILTER_VALIDATE_INT),
-        (int)filter_var($_GET['preview_sku'] ?? '',FILTER_VALIDATE_INT),(int)filter_var($_GET['quantity'] ?? '',FILTER_VALIDATE_INT),
-        is_string($_GET['date'] ?? null) ? $_GET['date'] : ''); ?>
-    <p>协议版 <?= e($preview['revision']) ?> · <?= e($preview['quantity_min']) ?>–<?= e($preview['quantity_max']) ?> 件 · 单价 <?= cash($preview['price_minor']) ?> · 有效至 <?= e($preview['valid_until']) ?></p>
-<?php } catch (RuleViolation $error) { ?><p role="alert"><?= e($error->getMessage()) ?></p><?php } endif; ?>
+<?php require __DIR__.'/procurement-agreements.php'; ?>
 <h2>受邀询价</h2>
 <?php foreach ($app->procurementTenderInbox($id) as $tender): ?>
 <section><h3><?= e($tender['subject']) ?></h3>
