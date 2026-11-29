@@ -74,6 +74,10 @@ main { min-height: 70vh; padding-block: 1.5rem 2.5rem; }
 .record, .suborder, .inventory { border-top: 1px solid var(--line); padding-block: .8rem; }
 .record > *, .suborder > * { max-width: 100%; }
 .record p { margin: .15rem 0 0; }
+.return-timeline { margin: .5rem 0; padding-inline-start: 1.35rem; }
+.return-timeline li { margin-block: .2rem; }
+#ledger tr:target, #return-refunds .record:target { background: #edf2e8; }
+#return-refunds .record:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .coupon-card { border-top: 1px solid var(--line); padding-block: .55rem; overflow-wrap: anywhere; }
 .coupon-card h3, .coupon-card p { margin: .2rem 0; }
 .coupon-terms { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .15rem .6rem; margin: .4rem 0; }

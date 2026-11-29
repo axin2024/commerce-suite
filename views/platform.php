@@ -3,10 +3,13 @@ $shops = $app->rows('SELECT s.*, COALESCE(b.net,0) AS net, COALESCE(b.entries,0)
     LEFT JOIN (SELECT shop_id,SUM(' . Commerce::LEDGER_NET . ') AS net,COUNT(*) AS entries FROM ledger WHERE settlement_id IS NULL
     GROUP BY shop_id) b ON b.shop_id=s.id ORDER BY s.id DESC LIMIT 100');
 $shopFilter = filter_var($_GET['shop'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
-$filter = $shopFilter ? ' WHERE l.shop_id=?' : '';
-$arguments = $shopFilter ? [$shopFilter] : [];
+$entryFilter = filter_var($_GET['entry'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
+$ledgerFilters = [];
+if ($shopFilter) { $ledgerFilters['l.shop_id=?'] = $shopFilter; }
+if ($entryFilter) { $ledgerFilters['l.id=?'] = $entryFilter; }
+$filter = $ledgerFilters ? ' WHERE ' . implode(' AND ', array_keys($ledgerFilters)) : '';
 $ledger = $app->rows('SELECT l.*,s.name,' . Commerce::LEDGER_NET . ' AS net
-    FROM ledger l JOIN shops s ON s.id=l.shop_id' . $filter . ' ORDER BY l.id DESC LIMIT 80', $arguments);
+    FROM ledger l JOIN shops s ON s.id=l.shop_id' . $filter . ' ORDER BY l.id DESC LIMIT 80', array_values($ledgerFilters));
 $receiptId = filter_var($_GET['receipt'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
 $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
 ?>
@@ -16,7 +19,7 @@ $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT
     <?php if ($role === 'admin'): ?><a href="#catalog-review">商品审核</a><a href="#marketing">会员与营销</a><?php endif; ?>
     <?php if (demoEnabled()): ?><a href="#receipts">沙箱支付回执</a><?php endif; ?>
     <?php if ($role === 'finance'): ?><a href="#freight">平台承担退运费</a><?php endif; ?>
-    <?php if ($role === 'finance' && sandboxRefundSecret() !== null): ?><a href="#return-refunds">退货退款回执</a><?php endif; ?>
+    <?php if ($role === 'finance'): ?><a href="#return-refunds">退货退款回执</a><?php endif; ?>
     <?php if ($role === 'admin'): ?><a href="#audit">审计记录</a><?php endif; ?>
 </div>
 <section class="panel" id="shops">
@@ -65,12 +68,16 @@ $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT
 </section>
 <section class="panel" id="ledger">
     <div class="heading"><h2>结算分录</h2>
-        <?php if ($shopFilter): ?><a href="/?page=platform#ledger">查看全部店铺</a><?php endif; ?></div>
+        <?php if ($shopFilter || $entryFilter): ?><a href="/?page=platform#ledger">查看全部店铺</a><?php endif; ?></div>
+    <?php if ($entryFilter && $returnReceiptId && $role === 'finance'): ?>
+        <p><a href="#return-receipt-<?= e($returnReceiptId) ?>">返回退款回执 #<?= e($returnReceiptId) ?></a></p>
+    <?php endif; ?>
     <?php if (!$ledger): ?><p class="muted">暂无分录。</p><?php else: ?>
         <div class="table-wrap"><table>
             <thead><tr><th>店铺</th><th>事件</th><th>子订单</th><th>现金</th><th>佣金</th><th>平台承担运费</th><th>积分出资</th><th>应结</th><th>批次</th></tr></thead>
             <tbody><?php foreach ($ledger as $entry): ?>
-                <tr><td><?= e($entry['name']) ?></td><td><?= $entry['kind'] === 'sale' ? '销售' : '退款冲正' ?></td>
+                <tr id="ledger-entry-<?= e($entry['id']) ?>" tabindex="-1"><td><?= e($entry['name']) ?></td>
+                    <td><?= $entry['kind'] === 'sale' ? '销售' : '退款冲正' ?> · #<?= e($entry['id']) ?> <small><?= e($entry['event_key']) ?></small></td>
                     <td>#<?= e($entry['merchant_order_id']) ?></td><td><?= cash($entry['gross']) ?></td>
                     <td><?= cash($entry['commission']) ?></td><td><?= cash($entry['platform_freight']) ?></td>
                     <td><?= cash($entry['platform_points']) ?></td><td><?= cash($entry['net']) ?></td>
@@ -115,17 +122,45 @@ $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT
 <section class="panel" id="return-refunds">
     <h2>退货退款回执</h2>
     <?php $returnReceipts = $app->rows("SELECT r.id,r.status,r.amount,r.refund_token,r.refund_reference,r.freight_amount,r.freight_payer,
-        r.points_spent,r.points_restored,r.points_reversed,
-        p.reference AS payment_reference,p.provider AS payment_provider,s.name FROM refunds r JOIN order_items i ON i.id=r.item_id
+        r.points_spent,r.points_restored,r.points_reversed,r.created_at,r.decided_at,r.dispatched_at,r.inspected_at,r.confirmed_at,
+        p.reference AS payment_reference,p.provider AS payment_provider,s.name,m.shop_id,m.id AS merchant_order_id,
+        sale.id AS sale_entry,sale.gross AS sale_gross,reversal.id AS reversal_entry,reversal.gross AS reversal_gross,
+        (reversal.gross-reversal.commission+reversal.platform_freight+reversal.platform_points) AS reversal_net
+        FROM refunds r JOIN order_items i ON i.id=r.item_id
         JOIN merchant_orders m ON m.id=i.merchant_order_id JOIN shops s ON s.id=m.shop_id
-        JOIN payments p ON p.order_id=m.order_id WHERE r.status IN ('refund_pending','refunded')"
+        JOIN payments p ON p.order_id=m.order_id
+        LEFT JOIN ledger sale ON sale.event_key=CONCAT('sale-',m.id) AND sale.shop_id=m.shop_id AND sale.merchant_order_id=m.id AND sale.kind='sale'
+        LEFT JOIN ledger reversal ON reversal.event_key=CONCAT('refund-',r.id) AND reversal.shop_id=m.shop_id
+            AND reversal.merchant_order_id=m.id AND reversal.kind='refund'
+        WHERE r.status IN ('refund_pending','refunded')"
         . ($returnReceiptId ? ' AND r.id=?' : '') . " ORDER BY (r.status='refund_pending') DESC,r.id DESC LIMIT 50",
         $returnReceiptId ? [$returnReceiptId] : []); ?>
     <?php if (!$returnReceipts): ?><p class="muted">暂无已验收退货。</p><?php endif; ?>
-    <?php foreach ($returnReceipts as $returnReceipt): ?>
-        <div class="record">
+    <?php foreach ($returnReceipts as $returnReceipt):
+        $entryURL = static fn(int $entry): string => '/?' . http_build_query(['page' => 'platform', 'shop' => $returnReceipt['shop_id'],
+            'entry' => $entry, 'return_receipt' => $returnReceipt['id']]) . '#ledger-entry-' . $entry;
+        ?>
+        <div class="record" id="return-receipt-<?= e($returnReceipt['id']) ?>" tabindex="-1">
             <div><strong>#<?= e($returnReceipt['id']) ?> · <?= e($returnReceipt['name']) ?> · <?= cash($returnReceipt['amount']) ?></strong>
                 <?= badge($returnReceipt['status']) ?>
+                <p>子订单 #<?= e($returnReceipt['merchant_order_id']) ?>
+                    <?php if ($returnReceipt['sale_entry']): ?>
+                        · <a href="<?= e($entryURL((int) $returnReceipt['sale_entry'])) ?>">原销售分录 #<?= e($returnReceipt['sale_entry']) ?></a>
+                        · 销售现金 <?= cash($returnReceipt['sale_gross']) ?>
+                    <?php endif; ?>
+                </p>
+                <ol class="return-timeline" aria-label="售后时间线">
+                    <?php foreach (['created_at' => '发起退货', 'decided_at' => '同意退货', 'dispatched_at' => '买家寄回',
+                        'inspected_at' => '仓库验收', 'confirmed_at' => '退款入账'] as $timestamp => $label):
+                        if (!$returnReceipt[$timestamp]) { continue; } ?>
+                        <li><?= e($label) ?> · <?= e($returnReceipt[$timestamp]) ?> UTC
+                            <?php if ($timestamp === 'confirmed_at' && $returnReceipt['reversal_entry']): ?>
+                                · <a href="<?= e($entryURL((int) $returnReceipt['reversal_entry'])) ?>">退款冲正分录 #<?= e($returnReceipt['reversal_entry']) ?></a>
+                                · 现金冲正 <?= cash($returnReceipt['reversal_gross']) ?> · 结算净额 <?= cash($returnReceipt['reversal_net']) ?>
+                            <?php endif; ?>
+                        </li>
+                    <?php endforeach; ?>
+                </ol>
                 <?php if ($returnReceipt['freight_amount'] > 0): ?>
                     <p>货款 <?= cash($returnReceipt['amount'] - $returnReceipt['freight_amount']) ?>
                         · 退运费 <?= cash($returnReceipt['freight_amount']) ?> · <?= e(Commerce::FREIGHT_PAYERS[$returnReceipt['freight_payer']]) ?></p>

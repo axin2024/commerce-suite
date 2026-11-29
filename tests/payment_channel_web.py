@@ -105,13 +105,37 @@ buyer.submit("/?page=orders", "return_dispatch", refund=refund_id, carrier="demo
 assert "待渠道退款" in north.submit("/?page=merchant", "return_inspect", refund=refund_id, accepted=1, restocked=1)
 queue = finance.load(f"/?page=platform&return_receipt={refund_id}")
 refund_token = re.search(r'<code class="return-token">([a-f0-9]{32})</code>', queue)[1]
+assert "原销售分录" in queue and "仓库验收" in queue and "退款冲正分录" not in queue
 assert "仅可确认现金退款为零" in finance.submit("/?page=account", "confirm_zero_return", refund=refund_id)
 refund = {"type": "return_refund", "token": refund_token, "reference": "bridge-refund-001",
           "payment_reference": capture["reference"], "currency": "CNY", "amount": 12000}
 assert event({**refund, "amount": 11999}) == (409, {"error": "receipt_conflict"})
 assert event(refund) == event(refund) == (200, {"status": "refunded", "refund_id": int(refund_id)})
 assert refund["reference"] in buyer.load("/?page=orders")
-assert "退款冲正" in finance.load("/?page=platform")
+queue = finance.load(f"/?page=platform&return_receipt={refund_id}")
+timeline = re.search(r'<ol class="return-timeline"[^>]*>(.*?)</ol>', queue, re.S)[1]
+assert re.findall(r'<li>(.*?) · ', timeline) == ["发起退货", "同意退货", "买家寄回", "仓库验收", "退款入账"]
+links = {}
+for label in ("原销售分录", "退款冲正分录"):
+    href, entry = re.search(rf'href="([^"]+)"\s*>{label} #(\d+)</a>', queue).groups()
+    path = html.unescape(href)
+    assert urllib.parse.urlsplit(path).fragment == f"ledger-entry-{entry}"
+    ledger = finance.load(path)
+    assert re.findall(r'<tr id="ledger-entry-(\d+)"', ledger) == [entry]
+    assert f'href="#return-receipt-{refund_id}"' in ledger
+    links[label] = int(entry)
+assert links["原销售分录"] != links["退款冲正分录"]
+assert "现金冲正 −¥120.00" in timeline
+try:
+    buyer.load(f"/?page=platform&return_receipt={refund_id}")
+except urllib.error.HTTPError as error:
+    assert error.code == 403
+else:
+    raise AssertionError("buyer could read the finance timeline")
+if os.environ.get("COMMERCE_TEST_RETURN_BROWSER"):
+    subprocess.run(["node", os.environ["COMMERCE_TEST_RETURN_BROWSER"], BASE,
+                    json.dumps({"return_id": int(refund_id), "sale_entry": links["原销售分录"],
+                                "reversal_entry": links["退款冲正分录"]})], check=True)
 
 late_order, late_token = place()
 buyer.submit("/?page=orders", "cancel", order=late_order)

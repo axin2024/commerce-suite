@@ -388,6 +388,39 @@ async function verifyShopReview(browser, width) {
   }
 }
 
+async function verifyReturnLedger(browser, width, fixture) {
+  const page = await browser.newPage({viewport:{width,height:900}});
+  try {
+    await signIn(page, 'finance@example.test', 'CommerceDemo-2026');
+    const receiptID = `return-receipt-${fixture.return_id}`;
+    await page.goto(new URL(`/?page=platform&return_receipt=${fixture.return_id}#${receiptID}`, origin).href);
+    const receipt = page.locator(`#${receiptID}`);
+    const timeline = receipt.getByRole('list', {name:'售后时间线', exact:true});
+    assert.equal(await timeline.getByRole('listitem').count(), 5);
+    await timeline.getByText(/现金冲正 −¥120\.00/).waitFor();
+    await fit(page);
+    await screenshot(receipt, 'refund-timeline', width);
+    for (const [label, entry, key, amount] of [
+      ['原销售分录', fixture.sale_entry, /^sale-\d+$/, '¥120.00'],
+      ['退款冲正分录', fixture.reversal_entry, new RegExp(`^refund-${fixture.return_id}$`), '−¥120.00'],
+    ]) {
+      const entryID = `ledger-entry-${entry}`;
+      await Promise.all([page.waitForURL(url => url.hash === `#${entryID}`),
+        press(page, receipt.getByRole('link', {name:`${label} #${entry}`, exact:true}))]);
+      const row = page.locator(`#${entryID}`);
+      await row.getByText(key).waitFor();
+      await row.getByRole('cell', {name:amount, exact:true}).first().waitFor();
+      assert.equal(await page.locator('#ledger tbody tr').count(), 1);
+      assert.equal(await row.evaluate(node => node === document.activeElement), true);
+      await fit(page);
+      const back = page.getByRole('link', {name:`返回退款回执 #${fixture.return_id}`, exact:true});
+      await press(page, back);
+      assert.equal(await receipt.evaluate(node => node === document.activeElement), true);
+    }
+    return {width, refund_id:fixture.return_id, originals:[fixture.sale_entry, fixture.reversal_entry], keyboard:true};
+  } finally { await page.context().close(); }
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.COMMERCE_TEST_CHROME, headless: true});
   try {
@@ -395,7 +428,9 @@ async function run() {
     const proof = [];
     const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
     for (const width of [1440, 390]) {
-      if (process.env.COMMERCE_TEST_FULFILLMENT) {
+      if (process.env.COMMERCE_TEST_RETURN_BROWSER) {
+        proof.push(await verifyReturnLedger(browser, width, fixture));
+      } else if (process.env.COMMERCE_TEST_FULFILLMENT) {
         proof.push(await verifyFulfillment(browser, width));
       } else if (process.env.COMMERCE_TEST_SHOP_REVIEW) {
         proof.push(await verifyShopReview(browser, width));
