@@ -188,7 +188,7 @@ trait CatalogOperations
             $where[] = $channel === 'web' ? 'r.delivery=1' : 'r.pickup=1';
         }
         return $this->rows("SELECT p.*,s.name AS shop_name,r.color,r.size,r.delivery,r.pickup,r.member_price,c.name AS category_name,
-            f.name AS family_name FROM products p JOIN shops s ON s.id=p.shop_id
+            f.id AS family_id, f.name AS family_name FROM products p JOIN shops s ON s.id=p.shop_id
             JOIN product_releases r ON r.id=p.release_id LEFT JOIN product_categories c ON c.id=r.category_id
             LEFT JOIN product_families f ON f.id=r.family_id
             WHERE " . implode(' AND ', $where) . ' ORDER BY p.id DESC LIMIT 100', $args);

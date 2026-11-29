@@ -23,6 +23,43 @@ SHIPPING_SECRET = os.environ.get("COMMERCE_SANDBOX_SHIPPING_SECRET")
 REFUND_SECRET = os.environ.get("COMMERCE_SANDBOX_REFUND_SECRET")
 
 
+def verify_catalog_variants(catalog, red_id, blue_id, red_sku, blue_sku, evidence):
+    from pathlib import Path
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel=os.getenv("COMMERCE_BROWSER_CHANNEL", "chrome"))
+        for width in (1440, 390):
+            page = browser.new_page(viewport={"width": width, "height": 850})
+            page.goto(BASE + "/?q=NORTH-01")
+            photo = page.locator("#catalog .product-image")
+            photo.scroll_into_view_if_needed()
+            photo.evaluate("image => image.decode()")
+            assert photo.evaluate("image => image.naturalWidth > 0")
+
+            page.goto(BASE + catalog)
+            group = page.get_by_role("group", name="选择规格")
+            expect(group.get_by_role("link")).to_have_count(2)
+            card = page.locator("article.product").filter(has=group)
+            for sku, price, stock, product in ((red_sku, "¥129.90", "可售 3", red_id),
+                                               (blue_sku, "¥149.90", "可售 7", blue_id)):
+                group.get_by_role("link", name=sku, exact=False).press("Enter")
+                expect(group.get_by_role("link", name=sku, exact=False)).to_have_attribute("aria-current", "true")
+                expect(card.locator(".product-price strong")).to_have_text(price)
+                expect(card.locator(".product-price span")).to_have_text(stock)
+                expect(card.locator('input[name="product"]')).to_have_value(product)
+                assert urllib.parse.parse_qs(urllib.parse.urlsplit(page.url).query)["channel"] == ["store"]
+                assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+                card.screenshot(path=Path(evidence) / f"catalog-{product}-{width}.png")
+            card.get_by_role("button", name="加入购物车").press("Enter")
+            page.goto(BASE + "/?page=cart")
+            expect(page.get_by_text(blue_sku, exact=False)).to_be_visible()
+            expect(page.get_by_text(red_sku, exact=False)).to_have_count(0)
+            page.close()
+        browser.close()
+    print("FR-02 browser: the selected variant updates current price, available stock and the cart on desktop and phone.")
+
+
 def webhook(payload, timestamp=None, signature=None, endpoint="payment-webhook.php", secret=SANDBOX_SECRET,
             abandon_response=False):
     body = json.dumps(payload, separators=(",", ":")).encode()
@@ -424,6 +461,21 @@ assert "当前没有符合条件的商品" in buyer.load(listing + "&channel=web
 store_listing = buyer.load(listing + "&channel=store")
 assert "红色 · M" in store_listing and "¥129.90" in store_listing
 variant_product = extract(store_listing, "product")
+blue_sku = f"BAG-{suffix}-BLUE-L"
+owner.submit("/?page=merchant", "sku_submit", product=0, revision=0, sku=blue_sku, name="帆布包另一规格",
+             family="帆布包验收系列", category=category[1], color="蓝色", size="L", price="149.90", stock=7, pickup=1)
+review = admin.load("/?page=platform")
+assert blue_sku in review
+admin.submit("/?page=platform", "sku_review", release=extract(review, "release"), decision="approve")
+blue_product = extract(buyer.load(f"/?q={blue_sku}&channel=store"), "product")
+family_query = "/?" + urllib.parse.urlencode({"q": "帆布包验收系列", "category": category[1], "channel": "store"})
+red_page = buyer.load(f"{family_query}&variant={variant_product}")
+blue_page = buyer.load(f"{family_query}&variant={blue_product}")
+assert extract(red_page, "product") == variant_product and "¥129.90" in red_page and "可售 3" in red_page
+assert extract(blue_page, "product") == blue_product and "¥149.90" in blue_page and "可售 7" in blue_page
+assert extract(buyer.load(f"{listing}&variant={blue_product}"), "product") == variant_product
+if evidence := os.getenv("COMMERCE_CATALOG_BROWSER_EVIDENCE"):
+    verify_catalog_variants(family_query, variant_product, blue_product, sku, blue_sku, evidence)
 buyer.submit(listing, "cart", product=variant_product, quantity=1)
 location_form, = forms(owner.load("/?page=merchant"), "pickup_location_save")
 location_warehouse = re.search(r'<option value="(\d+)">主仓</option>', location_form)[1]

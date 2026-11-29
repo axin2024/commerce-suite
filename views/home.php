@@ -3,6 +3,14 @@ $search = is_string($_GET['q'] ?? null) && strlen($_GET['q']) <= 150 ? $_GET['q'
 $categoryFilter = filter_var($_GET['category'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 $channelFilter = in_array($_GET['channel'] ?? '', ['web', 'store'], true) ? $_GET['channel'] : '';
 $products = $app->catalog($search, $categoryFilter, $channelFilter);
+$selectedVariant = filter_var($_GET['variant'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
+$productGroups = [];
+foreach ($products as $product) {
+    $group = $product['family_id'] === null ? 'sku-' . $product['id'] : 'family-' . $product['shop_id'] . '-' . $product['family_id'];
+    $productGroups[$group][(int) $product['id']] = $product;
+}
+$catalogFilters = array_filter(['q' => $search, 'category' => $categoryFilter, 'channel' => $channelFilter],
+    static fn($value): bool => $value !== '' && $value !== null);
 $preorders = [];
 foreach ($app->catalogPreorders(array_column($products, 'id'), $channelFilter) as $batch) {
     $preorders[$batch['product_id']][] = $batch;
@@ -79,8 +87,10 @@ $demoPhotos = demoEnabled() ? [
     </div>
     <?php if (!$products): ?><p class="panel">当前没有符合条件的商品。请尝试其它名称、分类或销售渠道。</p><?php endif; ?>
     <div class="product-grid">
-        <?php foreach ($products as $p): $available = (int) $p['stock'] - (int) $p['reserved']; ?>
-            <article class="product">
+        <?php foreach ($productGroups as $group => $variants):
+            $p = $variants[$selectedVariant] ?? reset($variants);
+            $available = (int) $p['stock'] - (int) $p['reserved']; ?>
+            <article class="product" id="catalog-<?= e($group) ?>" tabindex="-1">
                 <?php $photo = $demoPhotos[$p['shop_name']][$p['sku']] ?? null; ?>
                 <?php if ($photo): ?>
                     <img class="product-image" src="/images/<?= e($photo[0]) ?>-360.webp"
@@ -93,15 +103,26 @@ $demoPhotos = demoEnabled() ? [
                 <div class="product-meta"><span><?= e($p['shop_name']) ?></span><span class="sku"><?= e($p['sku']) ?></span></div>
                 <h3><?= e($p['name']) ?></h3>
                 <p class="muted"><?= e(implode(' · ', array_filter([$p['family_name'], $p['color'], $p['size']]))) ?></p>
+                <div class="product-price"><strong><?= cash($p['price']) ?></strong><span>可售 <?= max(0, $available) ?></span></div>
+                <?php if (count($variants) > 1): ?>
+                    <div class="catalog-variants" role="group" aria-label="选择规格">
+                        <?php foreach ($variants as $variant):
+                            $current = $variant['id'] === $p['id'];
+                            $caption = implode(' · ', array_filter([$variant['color'], $variant['size'], $variant['sku']]));
+                            $url = '/?' . http_build_query($catalogFilters + ['variant' => $variant['id']], '', '&', PHP_QUERY_RFC3986)
+                                . '#catalog-' . $group; ?>
+                            <a href="<?= e($url) ?>"<?= $current ? ' aria-current="true"' : '' ?>><?= e($caption) ?></a>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
                 <div class="fulfillment-tags">
                     <?php if ($p['delivery']): ?><span>快递配送</span><?php endif; ?>
                     <?php if ($p['pickup']): ?><span>门店自提</span><?php endif; ?>
                 </div>
-                <div class="product-price"><strong><?= cash($p['price']) ?></strong><span>可售 <?= $available ?></span></div>
                 <?php if ($role === 'buyer' && $user['member_level'] === 'plus' && $p['member_price'] !== null): ?>
                     <p>会员价 <strong><?= cash($p['member_price']) ?></strong></p>
                 <?php endif; ?>
-                <?php if (in_array($role, ['guest', 'buyer'], true) && $available): ?>
+                <?php if (in_array($role, ['guest', 'buyer'], true) && $available > 0): ?>
                     <?php form('cart'); echo field('product', $p['id']); ?>
                     <div class="inline">
                         <input type="number" name="quantity" min="1" max="<?= min(99, $available) ?>" value="<?= min($available, (int) ($cart[$p['id']] ?? 1)) ?>" aria-label="<?= e($p['name']) ?>的购买数量" required>
