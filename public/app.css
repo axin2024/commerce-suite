@@ -98,13 +98,29 @@ table { width: 100%; text-align: left; border-collapse: collapse; white-space: n
 th, td { border-bottom: 1px solid var(--line); padding: .6em .8em; }
 th { background: #eef1e8; color: var(--ink); }
 .footer { border-top: 1px solid var(--line); padding-block: 1rem; }
+.order-fulfillment {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .75rem;
+    margin-bottom: 1.25rem;
+}
+.order-fulfillment .panel { margin: 0; }
+.order-fulfillment ul { list-style: none; padding: 0; margin: 0; }
+.order-fulfillment li {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: .35rem .75rem; padding-block: .45rem; border-top: 1px solid var(--line);
+}
+.order-fulfillment li a { overflow-wrap: anywhere; }
+.suborder:target, #order-history:target { scroll-margin-top: 1rem; }
+.pickup-pass button { margin-bottom: .75rem; }
+.pickup-pass button[hidden] { display: none; }
 .pickup-barcode {
-    display: inline-flex; height: 3.5rem; padding: .4rem 10px; box-sizing: content-box;
+    display: flex; width: min(100%, 253px); height: 4.3rem; padding: .4rem 10px;
     background: #fff; overflow: hidden;
 }
-.pickup-barcode span { display: block; flex: 0 0 1px; }
-.pickup-barcode .wide { flex-basis: 2px; }
+.pickup-barcode span { display: block; flex: 1 0 0; }
+.pickup-barcode .wide { flex-grow: 2; }
 .pickup-barcode .bar { background: #000; }
+.pickup-pass[data-zoomed] .pickup-barcode { width: min(100%, 48rem); height: 7rem; padding: .7rem 5%; }
+.pickup-pass[data-zoomed] code { color: #000; font-size: clamp(1.25rem, 5vw, 2.4rem); }
 @media (max-width: 38rem) {
     .wrap { width: calc(100% - 1.5rem); }
     .panel, .product { padding: .9rem; }

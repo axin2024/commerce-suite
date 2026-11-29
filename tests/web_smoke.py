@@ -228,7 +228,7 @@ else:
 assert "已付款" in paid and "¥108.00" in paid and "¥72.00" in paid
 assert "已使用" in buyer.load("/?page=account")
 assert "全单退完返还未过期券" in buyer.load("/?page=account")
-assert "生成提货码" not in paid and paid.count("待备货") == 2
+assert "生成提货码" not in paid and paid.split('id="order-history"', 1)[1].count("待备货") == 2
 for merchant, location_name in ((north, "北仓河畔店"), (pond, "池畔工房集市店")):
     merchant_page = merchant.load("/?page=merchant")
     assert location_name in merchant_page
@@ -639,7 +639,8 @@ if REFUND_SECRET:
     assert return_webhook(last_payload) == return_webhook(last_payload) == expected_last
     assert buyer.load("/?page=orders").count("优惠券已返还") == 1
     account = buyer.load("/?page=account")
-    assert "跨店满 200 减 20" in account and ">可用</span>" in account and "跨店券新版验收" not in account
+    restored_coupon = re.search(r'<article class="coupon-card" aria-label="跨店满 200 减 20">(.*?)</article>', account, re.S)
+    assert restored_coupon and "<p>可用</p>" in restored_coupon[1] and "跨店券新版验收" not in account
     print("Coupon refund web flow passed: partial refund hold, revised campaign, final receipt, and original coupon restored.")
 
     assert "无权执行" in finance.submit("/?page=account", "loyalty_publish", earn=2, redeem=20, return_spent=1)

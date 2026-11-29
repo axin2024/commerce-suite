@@ -235,6 +235,104 @@ async function compareAndTrace(browser, width, fixture) {
   }
 }
 
+async function buyForFulfillment(page, channel) {
+  await searchForSku(page, 'NORTH-01');
+  await press(page, page.getByRole('button', {name:'加入购物车', exact:true}));
+  await press(page, page.getByRole('link', {name:/^购物车/}));
+  const panel = page.getByRole('region', {name:'结算', exact:true});
+  if (channel === 'store') {
+    await panel.getByLabel('履约方式').selectOption('store');
+    const pickup = panel.getByLabel('北仓选物自提门店');
+    await pickup.selectOption(await pickup.locator('option').filter({hasText:'北仓河畔店'}).getAttribute('value'));
+  } else {
+    await type(page, panel.getByLabel('配送地址'), '测试配送地址');
+  }
+  await press(page, panel.getByRole('button', {name:'计算费用', exact:true}));
+  const confirm = panel.getByRole('button', {name:'确认订单', exact:true});
+  await press(page, confirm);
+  const order = page.locator('article.order').filter({has:page.getByRole('button', {name:'模拟支付', exact:true})});
+  const anchor = await order.locator('.suborder').getAttribute('id');
+  await press(page, order.getByRole('button', {name:'模拟支付', exact:true}));
+  await page.locator(`#${anchor} .badge`).getByText(channel === 'store' ? '待备货' : '待履约').waitFor();
+  return anchor;
+}
+
+async function verifyFulfillment(browser, width) {
+  const buyer = await browser.newPage({viewport:{width,height:900}});
+  const merchant = await browser.newPage({viewport:{width,height:900}});
+  try {
+    await signIn(buyer, `fulfillment-${randomUUID()}@example.test`, 'CommerceFixture-2026', true);
+    const deliveryAnchor = await buyForFulfillment(buyer, 'web');
+    const pickupAnchor = await buyForFulfillment(buyer, 'store');
+    const deliveryId = deliveryAnchor.replace('suborder-', '');
+    const pickupId = pickupAnchor.replace('suborder-', '');
+    const pickupUrl = new URL(`/?page=merchant&pickup_order=${pickupId}#pickup`, origin).href;
+    await signIn(merchant, 'north@example.test', 'CommerceDemo-2026');
+    await merchant.goto(new URL('/?page=merchant#fulfillment', origin).href);
+    const shipForm = merchant.locator('#fulfillment form').filter({has:merchant.locator(`[name="merchant_order"][value="${deliveryId}"]`)});
+    await shipForm.locator('..').locator('summary').click();
+    const tracking = `V3-${width}-${deliveryId}`;
+    await shipForm.getByLabel('承运商代码').fill('demo');
+    await shipForm.getByLabel('运单号').fill(tracking);
+    await Promise.all([merchant.waitForNavigation(), shipForm.getByRole('button', {name:'登记发货'}).click()]);
+    await merchant.goto(pickupUrl);
+    await Promise.all([merchant.waitForNavigation(), merchant.getByRole('button', {name:'备货完成'}).click()]);
+    await buyer.reload();
+    const delivery = buyer.getByRole('region', {name:'物流配送', exact:true});
+    const pickup = buyer.getByRole('region', {name:'门店自提', exact:true});
+    const deliveryLink = delivery.getByRole('link', {name:`北仓选物 #${deliveryId}`, exact:true});
+    const pickupLink = pickup.getByRole('link', {name:`北仓选物 #${pickupId}`, exact:true});
+    await deliveryLink.locator('..').getByText('待签收', {exact:true}).waitFor();
+    await pickupLink.locator('..').getByText('待提货', {exact:true}).waitFor();
+    const [deliveryBox, pickupBox] = await Promise.all([delivery.boundingBox(), pickup.boundingBox()]);
+    assert.ok(width === 1440 ? deliveryBox.y === pickupBox.y : pickupBox.y > deliveryBox.y);
+    await screenshot(buyer.locator('.order-fulfillment'), 'fulfillment-summary', width);
+    await press(buyer, deliveryLink);
+    assert.equal(new URL(buyer.url()).hash, `#${deliveryAnchor}`);
+    const parcel = buyer.locator(`#${deliveryAnchor} ul li`).filter({hasText:tracking});
+    const parcelText = await parcel.innerText();
+    assert.ok(parcelText.includes(`demo ${tracking}`) && parcelText.includes('已发货'), parcelText);
+    await buyer.goto(new URL('/?page=orders', origin).href);
+    await press(buyer, pickupLink);
+    assert.equal(new URL(buyer.url()).hash, `#${pickupAnchor}`);
+    const pickupOrder = buyer.locator(`#${pickupAnchor}`);
+    await Promise.all([buyer.waitForNavigation(), press(buyer, pickupOrder.getByRole('button', {name:'生成提货码', exact:true}))]);
+    const pass = pickupOrder.locator('.pickup-pass');
+    const barcode = pass.locator('.pickup-barcode');
+    const zoom = pass.getByRole('button', {name:'放大提货码', exact:true});
+    const code = await pass.locator('code').innerText();
+    assert.match(code, /^[A-F0-9]{16}$/);
+    assert.equal(await barcode.locator('.bar').count(), 90);
+    const normal = await barcode.boundingBox();
+    await press(buyer, zoom, 'Space');
+    assert.equal(await zoom.getAttribute('aria-pressed'), 'true');
+    const enlarged = await barcode.boundingBox();
+    assert.ok(enlarged.width > normal.width && enlarged.height > normal.height);
+    assert.equal(await pass.locator('code').innerText(), code);
+    const ratio = await barcode.evaluate(node => node.querySelector('.wide').getBoundingClientRect().width /
+      node.querySelector('span:not(.wide)').getBoundingClientRect().width);
+    assert.ok(ratio > 1.9 && ratio < 2.1);
+    await fit(buyer);
+    if (evidence) {
+      await pass.screenshot({path:join(evidence, `pickup-enlarged-${width}.png`), mask:[pass.locator('code'), barcode]});
+    }
+    await press(buyer, zoom);
+    assert.equal(await zoom.getAttribute('aria-pressed'), 'false');
+    assert.equal((await barcode.boundingBox()).width, normal.width);
+    await merchant.goto(pickupUrl);
+    await merchant.getByLabel('扫码或输入提货码').fill(code);
+    await Promise.all([merchant.waitForNavigation(), merchant.getByRole('button', {name:'核销提货'}).click()]);
+    await buyer.reload();
+    await pickupLink.locator('..').getByText('已履约', {exact:true}).waitFor();
+    await pickupOrder.getByText(/已提货 .* UTC/).waitFor();
+    assert.equal(await pass.count(), 0);
+    return {width, delivery_id:deliveryId, tracking, pickup_id:pickupId, normal_px:normal.width,
+      enlarged_px:enlarged.width, barcode_ratio:ratio, redeemed:true};
+  } finally {
+    await Promise.all([buyer.context().close(), merchant.context().close()]);
+  }
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.COMMERCE_TEST_CHROME, headless: true});
   try {
@@ -242,7 +340,9 @@ async function run() {
     const proof = [];
     const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
     for (const width of [1440, 390]) {
-      if (couponFixture) {
+      if (process.env.COMMERCE_TEST_FULFILLMENT) {
+        proof.push(await verifyFulfillment(browser, width));
+      } else if (couponFixture) {
         const buyer = await browser.newPage({viewport:{width,height:900}});
         try { proof.push(await verifyCartCoupons(buyer, width, couponFixture)); }
         finally { await buyer.context().close(); }

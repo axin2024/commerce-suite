@@ -7,9 +7,53 @@ $orders = $app->rows('SELECT o.*,r.name AS promotion_name,c.restored_at AS coupo
     WHERE o.buyer_id=? ORDER BY o.id DESC LIMIT 50', [$id]);
 $refunds = $app->rows('SELECT r.*,i.name FROM refunds r JOIN order_items i ON i.id=r.item_id
     WHERE r.buyer_id=? ORDER BY r.id DESC LIMIT 50', [$id]);
+$merchantOrdersByOrder = [];
+if ($orders) {
+    $orderIds = array_column($orders, 'id');
+    $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+    $merchantOrders = $app->rows("SELECT m.*,s.name,p.location_name,p.location_address,p.prepared_at,p.used_at,p.code_expires_at
+        FROM merchant_orders m JOIN shops s ON s.id=m.shop_id LEFT JOIN order_pickups p ON p.merchant_order_id=m.id
+        WHERE m.order_id IN ($placeholders) ORDER BY m.id", $orderIds);
+    foreach ($merchantOrders as $merchantOrder) {
+        $merchantOrder['fulfillment_status'] = $merchantOrder['status'];
+        if ($merchantOrder['status'] === 'ready' && $merchantOrder['location_name']) {
+            $merchantOrder['fulfillment_status'] = $merchantOrder['prepared_at'] ? 'pickup_prepared' : 'pickup_pending';
+        }
+        $merchantOrdersByOrder[$merchantOrder['order_id']][] = $merchantOrder;
+    }
+}
+$fulfillment = ['web' => [], 'store' => []];
+foreach ($orders as $order) {
+    foreach ($merchantOrdersByOrder[$order['id']] ?? [] as $merchantOrder) {
+        $fulfillment[$order['channel']][] = $merchantOrder;
+    }
+}
 ?>
 <div class="heading"><h1>我的订单</h1></div>
 <?php if (!$orders): ?><p class="panel">还没有订单。</p><?php endif; ?>
+<?php if ($orders): ?>
+    <div class="order-fulfillment">
+        <?php foreach (['web' => '物流配送', 'store' => '门店自提'] as $channel => $label): ?>
+            <section class="panel" aria-labelledby="fulfillment-<?= e($channel) ?>">
+                <h2 id="fulfillment-<?= e($channel) ?>"><?= e($label) ?></h2>
+                <?php if (!$fulfillment[$channel]): ?>
+                    <p class="muted">暂无<?= e($label) ?>订单。</p>
+                <?php else: ?>
+                    <ul>
+                        <?php foreach (array_slice($fulfillment[$channel], 0, 3) as $merchantOrder): ?>
+                            <li>
+                                <a href="#suborder-<?= e($merchantOrder['id']) ?>"><?= e($merchantOrder['name']) ?> #<?= e($merchantOrder['id']) ?></a>
+                                <?= badge($merchantOrder['fulfillment_status']) ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <?php if (count($fulfillment[$channel]) > 3): ?><a href="#order-history">查看最近订单</a><?php endif; ?>
+                <?php endif; ?>
+            </section>
+        <?php endforeach; ?>
+    </div>
+    <h2 id="order-history" tabindex="-1">最近订单</h2>
+<?php endif; ?>
 <?php foreach ($orders as $order): ?>
     <article class="panel order">
         <div class="heading">
@@ -48,13 +92,10 @@ $refunds = $app->rows('SELECT r.*,i.name FROM refunds r JOIN order_items i ON i.
                 <button class="secondary">取消订单</button></form>
             </div>
         <?php endif; ?>
-        <?php foreach ($app->rows('SELECT m.*,s.name,p.location_name,p.location_address,p.prepared_at,p.used_at,p.code_expires_at
-            FROM merchant_orders m JOIN shops s ON s.id=m.shop_id LEFT JOIN order_pickups p ON p.merchant_order_id=m.id
-            WHERE m.order_id=? ORDER BY m.id', [$order['id']]) as $merchantOrder): ?>
-            <section class="suborder">
+        <?php foreach ($merchantOrdersByOrder[$order['id']] ?? [] as $merchantOrder): ?>
+            <section class="suborder" id="suborder-<?= e($merchantOrder['id']) ?>" tabindex="-1">
                 <div class="heading"><h3><?= e($merchantOrder['name']) ?>
-                    <?= badge($merchantOrder['status'] === 'ready' && $merchantOrder['location_name']
-                        ? ($merchantOrder['prepared_at'] ? 'pickup_prepared' : 'pickup_pending') : $merchantOrder['status']) ?></h3>
+                    <?= badge($merchantOrder['fulfillment_status']) ?></h3>
                     <strong><?= cash($merchantOrder['total']) ?></strong></div>
                 <?php if ($merchantOrder['tracking']): ?><p class="muted">履约单号 <?= e($merchantOrder['tracking']) ?></p><?php endif; ?>
                 <?php if ($order['channel'] === 'web'):
