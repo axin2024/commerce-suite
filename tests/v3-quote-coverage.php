@@ -31,4 +31,15 @@ $bid = $app->submitProcurementBid($north, $mixed, 0, [1 => (int) $product, 2 => 
 $late = $app->openProcurementTender($buyer, $store, '只有迟到报价', $due, $lines, $invitations);
 $db->prepare('UPDATE procurement_rfqs SET deadline=UTC_TIMESTAMP() WHERE id IN (?,?)')->execute([$mixed, $late]);
 $archived = $app->submitProcurementBid($north, $late, 0, [1 => (int) $product, 2 => (int) $product], 0);
-echo json_encode(['store' => $store, 'mixed' => $mixed, 'bid' => $bid, 'late' => $late, 'archived' => $archived], JSON_THROW_ON_ERROR), PHP_EOL;
+$fixture = ['store' => $store, 'mixed' => $mixed, 'bid' => $bid, 'late' => $late, 'archived' => $archived];
+if (getenv('COMMERCE_TEST_RECEIVING_BROWSER')) {
+    $receiver = 'quote-warehouse@example.test';
+    $app->register($receiver, $password);
+    $app->changeProcurementMember($buyer, $store, $receiver, true, 'receiver');
+    $finance = $app->authenticate('finance@example.test', $password);
+    $app->setProcurementCredit($finance, $company, 200000);
+    $app->setProcurementBudget($buyer, $store, gmdate('Y-m'), 200000, 200000);
+    $award = $app->proposeProcurementAward($buyer, $mixed, $bid, $store, [['line' => 1, 'qty' => 60], ['line' => 2, 'qty' => 40]], 'quote-coverage');
+    $fixture += ['company' => $company, 'receiver_email' => $receiver, 'order' => (int) $award['order_id']];
+}
+echo json_encode($fixture, JSON_THROW_ON_ERROR), PHP_EOL;

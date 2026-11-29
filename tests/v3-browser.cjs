@@ -263,6 +263,44 @@ async function verifyQuoteCoverage(browser, width, fixture) {
   }
 }
 
+async function verifyReceivingBatches(browser, width, fixture) {
+  const page = await browser.newPage({viewport: {width, height: 900}});
+  const line = width === 1440 ? 1 : 2;
+  const accepted = line === 1 ? 56 : 36;
+  const delivery = `DOCK-WEEK-${line}`;
+  const order = new URL(`/?page=procurement&store=${fixture.store}&order=${fixture.order}`, origin);
+  try {
+    await signIn(page, fixture.receiver_email, 'CommerceDemo-2026');
+    await page.goto(order.href);
+    const form = page.getByLabel('采购行').locator('..').locator('..');
+    await form.getByLabel('采购行').selectOption(String(line));
+    await form.getByLabel('送货单号').fill(delivery);
+    await form.getByLabel('本批实收').fill(String(accepted));
+    await form.getByLabel('本批破损').fill('4');
+    await Promise.all([page.waitForNavigation(), press(page, form.getByRole('button', {name: '登记到货', exact: true}))]);
+    const receipt = page.getByText(new RegExp(`^回执 #\\d+ · 采购行 ${line} · 送货单 ${delivery} · 实收 ${accepted}`));
+    const receiptId = (await receipt.getAttribute('id')).replace('receipt-', '');
+    assert.match(await receipt.innerText(), /破损 4 · 签收后待补 4/);
+
+    await page.goto(new URL('/?page=procurement', origin).href);
+    await page.locator('select[name="company"]').selectOption(String(fixture.company));
+    await page.locator('select[name="receiving_store"]').selectOption(String(fixture.store));
+    await Promise.all([page.waitForNavigation(), press(page, page.getByRole('button', {name: '查询收货', exact: true}))]);
+    const summary = page.locator('summary').filter({hasText: `报价测试门店 · ${delivery} · 回执 #${receiptId}`});
+    await press(page, summary);
+    const batch = summary.locator('..');
+    assert.deepEqual(await batch.locator('dd').allTextContents(), ['¥906.00', `${accepted} 件`, '4 件', '4 件']);
+    await fit(page);
+    await screenshot(batch, 'receiving-batch', width);
+    await press(page, batch.getByRole('link', {name: '打开原采购行回执', exact: true}));
+    await page.waitForURL(`${order.href}#receipt-${receiptId}`);
+    await page.locator(`#receipt-${receiptId}`).waitFor();
+    return {width, order: fixture.order, line, receipt: Number(receiptId), accepted, damaged: 4, open: 4, credit_minor: 90600};
+  } finally {
+    await page.context().close();
+  }
+}
+
 async function buyForFulfillment(page, channel) {
   await searchForSku(page, 'NORTH-01');
   await press(page, page.getByRole('button', {name:'加入购物车', exact:true}));
@@ -580,7 +618,7 @@ async function run() {
     const fixture = process.argv[3] ? JSON.parse(process.argv[3]) : null;
     const proof = [];
     const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
-    const quotes = process.env.COMMERCE_TEST_QUOTE_COVERAGE ?
+    const quotes = process.env.COMMERCE_TEST_QUOTE_COVERAGE || process.env.COMMERCE_TEST_RECEIVING_BROWSER ?
       JSON.parse(execFileSync('php', ['-d', 'extension=pdo_mysql', join(__dirname, 'v3-quote-coverage.php')], {encoding: 'utf8'})) : null;
     for (const width of [1440, 390]) {
       if (process.env.COMMERCE_TEST_SCOPE_BROWSER) {
@@ -592,7 +630,8 @@ async function run() {
       } else if (process.env.COMMERCE_TEST_RETURN_BROWSER) {
         proof.push(await verifyReturnLedger(browser, width, fixture));
       } else if (quotes) {
-        proof.push(await verifyQuoteCoverage(browser, width, quotes));
+        if (process.env.COMMERCE_TEST_QUOTE_COVERAGE) proof.push(await verifyQuoteCoverage(browser, width, quotes));
+        if (process.env.COMMERCE_TEST_RECEIVING_BROWSER) proof.push(await verifyReceivingBatches(browser, width, quotes));
       } else if (process.env.COMMERCE_TEST_FULFILLMENT) {
         proof.push(await verifyFulfillment(browser, width));
       } else if (process.env.COMMERCE_TEST_SHOP_REVIEW) {

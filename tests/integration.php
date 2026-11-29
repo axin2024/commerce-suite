@@ -350,6 +350,13 @@ denied(fn() => $app->receiveProcurementLine($buyer,$pOrder,1,'DOCK-1',59,1),'cha
 denied(fn() => $app->receiveProcurementLine($buyer,$pOrder,2,'DOCK-2',41,0),'over-accepting by one rejected');
 $secondReceipt = $app->receiveProcurementLine($buyer,$pOrder,2,'DOCK-2',36,4);
 same(4,(int)$secondReceipt['open_qty'],'damaged units stay open for replacement');
+$deliveryDate = substr($secondReceipt['received_at'],0,10);
+$weekDeliveries = fn() => array_column($app->procurementWeekDeliveries($buyer,$deliveryDate,$company,$storeEast),null,'id');
+$weekRow = $weekDeliveries()[$secondReceipt['id']];
+same([$pOrder,$storeEast,'DOCK-2',36,4,4,90000],[(int)$weekRow['order_id'],(int)$weekRow['store_id'],$weekRow['delivery_ref'],
+    (int)$weekRow['accepted_qty'],(int)$weekRow['damaged_qty'],(int)$weekRow['open_qty'],(int)$weekRow['order_credit_used_minor']],
+    'weekly batch keeps the receipt quantities and its order credit together');
+same([],$app->procurementWeekDeliveries($otherBuyer,$deliveryDate,$company,$storeEast),'revoked store cannot read the weekly batch');
 $app->receiveProcurementLine($buyer,$pOrder,2,'REPLACEMENT',4,0);
 same(100,array_sum(array_column($app->procurementReceipts($buyer,$pOrder),'accepted_qty')),'both deliveries and replacement reconcile to order');
 $closed = $app->closeProcurementPeriod($finance,$company,$month);
@@ -380,6 +387,7 @@ foreach ($receipts as $line=>$receipt) {
 }
 $ledger = fn() => $app->rows('SELECT id,amount_minor FROM procurement_credit_entries WHERE order_id=? ORDER BY id',[$pOrder]);
 same(0,array_sum(array_column($ledger(),'amount_minor')),'600 yuan plus 300 yuan allocated completely restores order credit');
+same(0,(int)$weekDeliveries()[$secondReceipt['id']]['order_credit_used_minor'],'weekly batch reads current order credit after payment');
 same([],$app->procurementAging($finance,$company),'fully paid order clears overdue receivables');
 $snapshot = [$ledger(),$app->procurementInvoiceLines($finance,$company),$app->procurementBankBalances($finance,$company)];
 same($banks,$app->importProcurementBankCsv($finance,$company,$csv),'same bank CSV returns original entries');

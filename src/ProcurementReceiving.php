@@ -8,9 +8,12 @@ trait ProcurementReceiving
     {
         $start = new DateTimeImmutable($this->procurementDate($monday),new DateTimeZone('UTC'));
         $start = $start->modify('monday this week');
-        $sql = 'SELECT r.id,r.order_id,r.line_no,r.received_at,r.accepted_qty,r.open_qty,st.name AS store_name,c.billing_name
+        $sql = 'SELECT r.id,r.order_id,r.line_no,r.delivery_ref,r.received_at,r.accepted_qty,r.damaged_qty,r.open_qty,
+            COALESCE(rl.specification,\'\') AS specification,st.id AS store_id,st.name AS store_name,c.billing_name,
+            COALESCE((SELECT SUM(e.amount_minor) FROM procurement_credit_entries e WHERE e.order_id=o.id),0) AS order_credit_used_minor
             FROM procurement_receipts r JOIN procurement_orders o ON o.id=r.order_id JOIN procurement_awards a ON a.id=o.award_id
             JOIN procurement_stores st ON st.id=a.ship_to JOIN procurement_companies c ON c.id=st.company_id
+            LEFT JOIN procurement_rfq_lines rl ON rl.rfq_id=a.rfq_id AND rl.line_no=r.line_no
             WHERE r.received_at>=? AND r.received_at<? AND (c.manager_id=? OR EXISTS
             (SELECT 1 FROM procurement_members m WHERE m.store_id=st.id AND m.user_id=?))';
         $params = [$start->format('Y-m-d'),$start->modify('+1 week')->format('Y-m-d'),$actor,$actor];
@@ -22,7 +25,7 @@ trait ProcurementReceiving
             $sql .= ' AND st.id=?';
             $params[] = $store;
         }
-        return $this->rows($sql . ' ORDER BY r.received_at,r.id',$params);
+        return $this->rows($sql . ' ORDER BY c.billing_name,c.id,st.name,st.id,r.received_at,r.id',$params);
     }
 
     public function receiveProcurementLine(int $receiver,int $order,int $line,string $deliveryRef,int $accepted,int $damaged): array

@@ -79,8 +79,21 @@ try {
     $deliveries = $app->procurementWeekDeliveries($id,$_GET['week'],filter_var($_GET['company'] ?? '',FILTER_VALIDATE_INT) ?: null,
         filter_var($_GET['receiving_store'] ?? '',FILTER_VALIDATE_INT) ?: null); ?>
     <?php if (!$deliveries): ?><p>本周无匹配的收货记录。</p><?php endif; ?>
-    <?php foreach ($deliveries as $delivery): ?><p><?= e($delivery['billing_name']) ?> · <?= e($delivery['store_name']) ?> · 采购单 #<?= e($delivery['order_id']) ?>
-    · 实收 <?= e($delivery['accepted_qty']) ?> · <a href="/?page=procurement&amp;download=receipt&amp;document=<?= e($delivery['id']) ?>">回执 #<?= e($delivery['id']) ?></a></p><?php endforeach; ?>
+    <?php foreach ($deliveries as $delivery): ?>
+    <details>
+        <summary><?= e($delivery['billing_name']) ?> · <?= e($delivery['store_name']) ?> · <?= e($delivery['delivery_ref']) ?> · 回执 #<?= e($delivery['id']) ?></summary>
+        <p>采购单 #<?= e($delivery['order_id']) ?> · 采购行 <?= e($delivery['line_no']) ?> <?= e($delivery['specification']) ?>
+        · <?= e($delivery['received_at']) ?> UTC</p>
+        <dl>
+            <dt>当前订单授信占用</dt><dd><?= cash($delivery['order_credit_used_minor']) ?></dd>
+            <dt>本批实收</dt><dd><?= e($delivery['accepted_qty']) ?> 件</dd>
+            <dt>本批破损</dt><dd><?= e($delivery['damaged_qty']) ?> 件</dd>
+            <dt>本批签收后待补</dt><dd><?= e($delivery['open_qty']) ?> 件</dd>
+        </dl>
+        <a href="/?page=procurement&amp;store=<?= e($delivery['store_id']) ?>&amp;order=<?= e($delivery['order_id']) ?>#receipt-<?= e($delivery['id']) ?>">打开原采购行回执</a>
+        <a href="/?page=procurement&amp;download=receipt&amp;document=<?= e($delivery['id']) ?>">下载收货单</a>
+    </details>
+    <?php endforeach; ?>
 <?php } catch (RuleViolation $error) { ?><p role="alert"><?= e($error->getMessage()) ?></p><?php } endif; endif; endif; ?>
 <?php if (!$procurementStores): ?><p>当前账号尚未获得门店授权。</p><?php endif; ?>
 <?php foreach ($procurementStores as $store): ?>
