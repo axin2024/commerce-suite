@@ -995,6 +995,13 @@ except urllib.error.HTTPError as error:
     assert error.code == 404
 else:
     raise AssertionError("revoked receiver retained order access")
+if scope_browser := os.getenv("COMMERCE_TEST_SCOPE_BROWSER"):
+    second_store = buyer.submit(procurement,"procurement_store",company=company_id,code="WEST-SCOPE",
+                                name="西区门店",center="西区",address="测试西路 1 号")
+    west_id = int(re.search(r'href="/\?page=procurement&amp;store=(\d+)">西区门店</a>',second_store)[1])
+    fixture = {"url":procurement,"order_url":bookmark,"order":result["order_id"],"company":int(company_id),
+               "east":int(store_id),"west":west_id}
+    subprocess.run(["node",scope_browser,BASE,json.dumps(fixture)],check=True)
 if approval_browser := os.getenv("COMMERCE_TEST_APPROVAL_BROWSER"):
     deadline = (datetime.now(timezone.utc) + timedelta(seconds=12)).replace(microsecond=0)
     approvals = []

@@ -1,6 +1,8 @@
 <?php foreach ($app->procurementStoreAwards($id,(int)$store['id'],$orderFilter ?: null) as $award): ?>
 <section id="award-<?= e($award['id']) ?>" aria-labelledby="award-title-<?= e($award['id']) ?>"><h4 id="award-title-<?= e($award['id']) ?>">授标 #<?= e($award['id']) ?> · <?= e($award['subject']) ?></h4>
 <p><?= e($award['supplier']) ?> · 获选报价 #<?= e($award['bid_id']) ?> · 版本 <?= e($award['bid_revision']) ?></p>
+<p>发起门店 #<?= e($award['buyer_org_id']) ?> · 收货门店 <?= e($store['name']) ?> #<?= e($store['id']) ?> ·
+结算法人 <?= e($store['billing_name']) ?> #<?= e($award['billing_org_id']) ?></p>
 <p><?= e(['pending'=>'待总部审批','approved'=>'已批准','rejected'=>'已驳回','ordered'=>'已下单'][$award['status']]) ?>
 · 金额 <?= cash($award['total_minor']) ?> · 成本中心可用预算 <?= cash($award['remaining_minor']) ?>
 <?php if ((int)$store['manager_id']===$id): ?> · 法人可用授信 <?= cash($award['credit_available_minor']) ?><?php endif; ?>
@@ -11,7 +13,7 @@
 <ul class="approval-result"><?php foreach ($award['lines'] as $line): ?>
     <li><?= e($line['specification']) ?> · 已批准 <?= e($line['approved_qty']) ?> / <?= e($line['requested_qty']) ?> 件</li>
 <?php endforeach; ?></ul><?php endif; ?>
-<?php if ($award['status']==='pending' && (int)$store['manager_id']===$id):
+<?php if ($award['status']==='pending' && ((int)$store['manager_id']===$id || $store['approval_delegate'])):
     form('procurement_decision'); echo field('award',$award['id']),field('store',$store['id']); ?>
 <p><?= e($award['cost_center']) ?> · <?= e(substr($award['budget_period'],0,7)) ?>预算 · 运费 <?= cash($award['freight_minor']) ?></p>
 <?php foreach ($award['lines'] as $line): ?><label><?= e($line['specification']) ?> · 批准数量（填 0 驳回本行）
@@ -26,7 +28,7 @@
 </dl>
 <button>确认审批</button></form>
 <?php endif; ?>
-<?php if ($award['order_id']): ?>
+<?php if ($award['order_id'] && ((int)$store['manager_id']===$id || $store['duty']!==null)): ?>
 <?php $canReceive = (int)$store['manager_id']===$id || $store['duty']==='receiver'; if ($canReceive):
 form('procurement_receive'); echo field('order',$award['order_id']),field('store',$store['id']); ?>
 <label>采购行 <select name="line"><?php foreach ($award['lines'] as $line): if (!$line['approved_qty']) continue; ?>

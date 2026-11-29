@@ -46,6 +46,7 @@
 <?php foreach ($app->managedProcurementCompanies($id) as $company): ?>
 <section>
     <h2><?= e($company['billing_name']) ?> · 新增门店</h2>
+    <?php if ($storeFilter===null): require __DIR__ . '/procurement-approval-scope.php'; endif; ?>
     <?php form('procurement_store'); echo field('company', $company['id']); ?>
     <label>门店编码 <input name="code" required maxlength="48"></label>
     <label>名称 <input name="name" required maxlength="100"></label>
@@ -63,11 +64,13 @@
 <?php endforeach; ?>
 <h2>可访问的门店</h2>
 <?php if ($procurementStores): ?>
+<?php $operationalStores = array_filter($procurementStores,static fn($store) => (int)$store['manager_id']===$id || $store['duty']!==null); ?>
+<?php if ($operationalStores): ?>
 <form method="get" action="/"><?= field('page','procurement') ?>
 <label>法人 <select name="company"><option value="">全部</option>
-<?php foreach (array_column($procurementStores,'billing_name','company_id') as $cid=>$name): ?>
+<?php foreach (array_column($operationalStores,'billing_name','company_id') as $cid=>$name): ?>
 <option value="<?= e($cid) ?>"><?= e($name) ?></option><?php endforeach; ?></select></label>
-<label>门店 <select name="receiving_store"><option value="">全部</option><?php foreach ($procurementStores as $s): ?>
+<label>门店 <select name="receiving_store"><option value="">全部</option><?php foreach ($operationalStores as $s): ?>
 <option value="<?= e($s['id']) ?>"><?= e($s['name']) ?></option><?php endforeach; ?></select></label>
 <label>收货周（选取该周任一天，UTC）<input name="week" type="date" required value="<?= e(gmdate('Y-m-d')) ?>"></label><button>查询收货</button></form>
 <?php if (isset($_GET['week'])):
@@ -78,12 +81,14 @@ try {
     <?php if (!$deliveries): ?><p>本周无匹配的收货记录。</p><?php endif; ?>
     <?php foreach ($deliveries as $delivery): ?><p><?= e($delivery['billing_name']) ?> · <?= e($delivery['store_name']) ?> · 采购单 #<?= e($delivery['order_id']) ?>
     · 实收 <?= e($delivery['accepted_qty']) ?> · <a href="/?page=procurement&amp;download=receipt&amp;document=<?= e($delivery['id']) ?>">回执 #<?= e($delivery['id']) ?></a></p><?php endforeach; ?>
-<?php } catch (RuleViolation $error) { ?><p role="alert"><?= e($error->getMessage()) ?></p><?php } endif; endif; ?>
+<?php } catch (RuleViolation $error) { ?><p role="alert"><?= e($error->getMessage()) ?></p><?php } endif; endif; endif; ?>
 <?php if (!$procurementStores): ?><p>当前账号尚未获得门店授权。</p><?php endif; ?>
 <?php foreach ($procurementStores as $store): ?>
 <section>
     <h3><a href="/?page=procurement&amp;store=<?= e($store['id']) ?>"><?= e($store['name']) ?></a></h3>
-    <p><?= e($store['billing_name']) ?> · <?= e($store['cost_center']) ?> · <?= e($store['delivery_address']) ?></p>
+    <p><?= e($store['billing_name']) ?> · <?= e($store['cost_center']) ?><?php if ((int)$store['manager_id']===$id || $store['duty']!==null): ?>
+    · <?= e($store['delivery_address']) ?><?php endif; ?></p>
+    <?php if ($store['approval_delegate']): ?><p>可审批该门店的授标及审查采购单。</p><?php endif; ?>
     <?php if ($storeFilter !== null): ?>
     <?php if ((int)$store['manager_id']===$id): ?>
     <h4>成本中心月度预算</h4><?php form('procurement_budget'); echo field('store',$store['id']); ?>
@@ -92,7 +97,7 @@ try {
     <label>超过此金额送总部复核（分）<input name="threshold" type="number" min="0" required></label>
     <button>保存月度预算</button></form><?php endif; ?>
     <?php require __DIR__ . '/procurement-awards.php'; ?>
-    <?php if ($store['duty']!=='receiver' || (int)$store['manager_id']===$id): ?>
+    <?php if ($store['duty']==='purchaser' || (int)$store['manager_id']===$id): ?>
     <h4>发起询价</h4><?php form('procurement_tender'); echo field('store',$store['id']); ?>
     <label>询价主题 <input name="subject" required maxlength="120"></label>
     <label>截止时间（UTC）<input name="deadline" type="datetime-local" step="1" required></label>

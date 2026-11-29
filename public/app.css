@@ -228,6 +228,12 @@ th { background: #eef1e8; color: var(--ink); }
 .procurement-allocation-line { display: grid; gap: .4rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); align-items: center; margin-block: .65rem; }
 .procurement-allocation-line input[type="number"] { max-inline-size: 100%; }
 [id^="proc-receivable-"]:target { outline: 3px solid #ab672d; outline-offset: -3px; }
+.procurement-scope { border: 1px solid #d6ded2; border-radius: .5rem; padding: .75rem; }
+.procurement-scope summary { cursor: pointer; font-weight: 650; }
+.procurement-scope-branches, .procurement-scope-changes, .procurement-scope-branches ul { padding-inline-start: 1.25rem; }
+.procurement-scope-branches label { display: inline-flex; gap: .45rem; align-items: baseline; }
+.procurement-scope-changes li { margin-block: .45rem; overflow-wrap: anywhere; }
+.procurement-scope-changes li span { display: block; }
 .bid-compare { margin-block: .9rem; }
 .bid-compare caption { text-align: left; font-weight: 700; padding-bottom: .45rem; }
 .bid-compare small { display: block; font-weight: 400; }

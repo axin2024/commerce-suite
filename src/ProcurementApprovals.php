@@ -14,10 +14,11 @@ trait ProcurementApprovals
 
     public function procurementStoreAwards(int $actor,int $store,?int $order=null): array
     {
-        if (!$this->procurementStores($actor,$store)) {
+        if (!$this->procurementStores($actor,$store,true)) {
             return [];
         }
-        $sql = "SELECT a.*,o.id AS order_id,q.subject,offer.revision AS bid_revision,offer.freight_minor,sh.name AS supplier,
+        $sql = "SELECT a.*,o.id AS order_id,q.subject,q.store_id AS buyer_org_id,a.company_id AS billing_org_id,
+            offer.revision AS bid_revision,offer.freight_minor,sh.name AS supplier,
             b.cost_center,b.period AS budget_period,b.limit_minor-b.used_minor AS remaining_minor,
             d.id AS decision_id, d.details->>'$.remaining_minor' AS decision_remaining_minor,
             c.credit_limit_minor-COALESCE((SELECT SUM(ce.amount_minor) FROM procurement_credit_entries ce WHERE ce.company_id=c.id),0) AS credit_available_minor
@@ -194,7 +195,8 @@ trait ProcurementApprovals
         return $this->transaction(function () use ($manager,$award,$quantities,$reason) {
             $a = $this->one('SELECT a.*,b.freight_minor FROM procurement_awards a
                 JOIN procurement_companies c ON c.id=a.company_id JOIN procurement_bids b ON b.id=a.bid_id
-                WHERE a.id=? AND c.manager_id=? FOR UPDATE',[$award,$manager]);
+                LEFT JOIN procurement_store_approvers p ON p.store_id=a.ship_to AND p.user_id=?
+                WHERE a.id=? AND (c.manager_id=? OR p.user_id IS NOT NULL) FOR UPDATE',[$manager,$award,$manager]);
             if (!$a) {
                 throw new RuleViolation('未找到需要审批的授标。',404);
             }

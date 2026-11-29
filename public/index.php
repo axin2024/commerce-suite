@@ -327,6 +327,25 @@ try {
                     $app->addProcurementStore($id, number('company'), input('code'), input('name'), input('center'), input('address'));
                     $_SESSION['notice'] = '采购门店已登记。';
                     redirect($next);
+                case 'procurement_approval_preview':
+                    $next = 'procurement';
+                    unset($_SESSION['procurement_approval_preview']);
+                    $company = number('company');
+                    $store = input('branch')==='all' ? null : number('branch',0);
+                    $_SESSION['procurement_approval_preview'] = $app->previewProcurementApprover($id,$company,input('email'),$store);
+                    redirect($next);
+                case 'procurement_approval_scope':
+                    $next = 'procurement';
+                    $change = $_SESSION['procurement_approval_preview'] ?? null;
+                    if (!$change || !hash_equals($change['revision'],input('revision'))) {
+                        throw new RuleViolation('请先预览本次审批范围。',409);
+                    }
+                    if (empty($change['saved'])) {
+                        $app->updateProcurementApprover($id,$change['company'],$change['email'],$change['selected_store'],$change['revision']);
+                        $_SESSION['procurement_approval_preview']['saved'] = true;
+                    }
+                    $_SESSION['notice'] = '审批范围已保存。';
+                    redirect($next);
                 case 'procurement_grant':
                 case 'procurement_revoke':
                     $next = 'procurement';
@@ -828,7 +847,7 @@ try {
             http_response_code(400);
             exit('无效的门店编号。');
         }
-        $procurementStores = $app->procurementStores($id, $storeFilter);
+        $procurementStores = $app->procurementStores($id, $storeFilter,true);
         if ($storeFilter !== null && !$procurementStores) {
             http_response_code(404);
             exit('未找到该采购门店。');

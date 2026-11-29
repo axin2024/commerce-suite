@@ -307,7 +307,24 @@ $rejected = $app->decideProcurementAward($buyer,(int)$pending['award_id'],[],'�
 same(110000,$remaining(),'rejection releases entire budget hold');
 same(110000,(int)$rejected['remaining_minor'],'rejection receipt includes the balance after release');
 $revised = $app->proposeProcurementAward($buyer,$loser[1],$loser[2],$storeEast,$selected,'revised-award');
-$partial = $app->decideProcurementAward($buyer,(int)$revised['award_id'],[['line'=>1,'qty'=>60]],'暂缓第二批');
+$allApproval = $app->previewProcurementApprover($buyer,$company,$purchaserEmail,null);
+$eastApproval = $app->previewProcurementApprover($buyer,$company,$purchaserEmail,$storeEast);
+same([false,false],array_column($eastApproval['stores'],'before'),'preview shows both stores before applying');
+same([true,false],array_column($eastApproval['stores'],'after'),'east path preview excludes the west store');
+same([],$app->procurementStores($otherBuyer,null,true),'preview does not confer any approval rights');
+$app->updateProcurementApprover($buyer,$company,$purchaserEmail,$storeEast,$eastApproval['revision']);
+denied(fn() => $app->updateProcurementApprover($buyer,$company,$purchaserEmail,null,$allApproval['revision']),
+    'stale all-store preview cannot widen a grant');
+same([$storeEast],array_column($app->procurementStores($otherBuyer,null,true),'id'),'delegated folder contains only east store');
+same([],$app->procurementStores($otherBuyer),'approval access does not grant receiving and purchasing roles');
+same([],$app->procurementStoreAwards($otherBuyer,$storeWest),'other branch award feed is hidden');
+$partial = $app->decideProcurementAward($otherBuyer,(int)$revised['award_id'],[['line'=>1,'qty'=>60]],'暂缓第二批');
+$scopedOrder = $app->procurementStoreAwards($otherBuyer,$storeEast,(int)$partial['order_id'])[0];
+same([$storeEast,$company],[$scopedOrder['buyer_org_id'],$scopedOrder['billing_org_id']],
+    'authorized order preserves buyer branch and billing entity identifiers');
+$clearApproval = $app->previewProcurementApprover($buyer,$company,$purchaserEmail,0);
+$app->updateProcurementApprover($buyer,$company,$purchaserEmail,0,$clearApproval['revision']);
+same([],$app->procurementStoreAwards($otherBuyer,$storeEast,(int)$partial['order_id']),'clearing scope closes existing order bookmark');
 same(54000,(int)$partial['credit_reserved_minor'],'partial approval freezes approved quantity only');
 same(56000,$remaining(),'partial approval releases rejected quantity only');
 same(56000,(int)$partial['remaining_minor'],'partial approval receipt includes the balance after release');

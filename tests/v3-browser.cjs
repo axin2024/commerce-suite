@@ -496,6 +496,57 @@ async function verifyProcurementAllocation(browser, width, fixture, reference) {
   } finally { await page.context().close(); }
 }
 
+async function verifyProcurementScope(browser, width, fixture) {
+  const viewport = {width, height:900};
+  const manager = await browser.newPage({viewport});
+  const approver = await browser.newPage({viewport});
+  try {
+    const email = `approver-${randomUUID()}@example.test`;
+    await signIn(approver,email,'CommerceFixture-2026',true);
+    const orderURL = new URL(fixture.order_url,origin).href;
+    const westURL = new URL(`/?page=procurement&store=${fixture.west}`,origin).href;
+    assert.equal((await approver.goto(orderURL)).status(),404);
+    await signIn(manager,'buyer@example.test','CommerceDemo-2026');
+    await manager.goto(new URL(fixture.url,origin).href);
+    const scope = manager.locator('.procurement-scope').filter({has:manager.locator(`input[name=company][value="${fixture.company}"]`)});
+    await press(manager,scope.locator('summary'));
+    await type(manager,scope.getByLabel('审批人邮箱'),email);
+    const branch = value => scope.locator(`input[name=branch][value="${value}"]`);
+    await press(manager,branch('all'),'Space');
+    const preview = () => Promise.all([manager.waitForNavigation(),press(manager,scope.getByRole('button',{name:'预览审批范围'}))]);
+    const save = () => Promise.all([manager.waitForNavigation(),press(manager,scope.getByRole('button',{name:'保存审批范围'}))]);
+    await preview();
+    const change = scope.getByRole('region',{name:'审批范围变更'});
+    await change.getByText('此前未授权 → 变更后可审批',{exact:true}).nth(1).waitFor();
+    assert.equal((await approver.goto(orderURL)).status(),404);
+    await save();
+    await change.getByText('已保存的审批范围',{exact:true}).waitFor();
+    assert.equal((await approver.goto(westURL)).status(),200);
+    assert.equal((await approver.goto(orderURL)).status(),200);
+    const order = approver.locator('section[id^="award-"]').filter({
+      has:approver.getByRole('link',{name:`采购订单 #${fixture.order}`,exact:true}),
+    });
+    const path = await order.getByText('发起门店',{exact:false}).textContent();
+    assert.match(path.replace(/\s+/g,' '),new RegExp(`发起门店 #${fixture.east} · 收货门店 .+ #${fixture.east} · 结算法人 .+ #${fixture.company}`));
+    assert.equal(await approver.getByRole('button',{name:'登记到货'}).count(),0);
+    assert.equal(await approver.getByRole('button',{name:'发送询价'}).count(),0);
+    await screenshot(order,'procurement-scope-order',width);
+    await press(manager,branch('all'),'ArrowDown');
+    assert.equal(await branch(fixture.east).isChecked(),true);
+    await preview();
+    const west = change.getByRole('listitem').filter({hasText:'西区门店'});
+    await west.getByText('此前可审批 → 变更后未授权',{exact:true}).waitFor();
+    await fit(manager);
+    await screenshot(change,'procurement-scope-preview',width);
+    await save();
+    assert.equal((await approver.goto(westURL)).status(),404);
+    assert.equal((await approver.goto(orderURL)).status(),200);
+    return {width,buyer_org_id:fixture.east,billing_org_id:fixture.company,order:fixture.order,removed_store:fixture.west};
+  } finally {
+    await Promise.all([manager.context().close(),approver.context().close()]);
+  }
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.COMMERCE_TEST_CHROME, headless: true});
   try {
@@ -503,7 +554,9 @@ async function run() {
     const proof = [];
     const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
     for (const width of [1440, 390]) {
-      if (process.env.COMMERCE_TEST_ALLOCATION_BROWSER) {
+      if (process.env.COMMERCE_TEST_SCOPE_BROWSER) {
+        proof.push(await verifyProcurementScope(browser, width, fixture));
+      } else if (process.env.COMMERCE_TEST_ALLOCATION_BROWSER) {
         proof.push(await verifyProcurementAllocation(browser, width, fixture, fixture.references[width === 1440 ? 0 : 1]));
       } else if (process.env.COMMERCE_TEST_APPROVAL_BROWSER) {
         proof.push(await verifyProcurementApproval(browser, width, fixture.approvals[width === 1440 ? 0 : 1]));

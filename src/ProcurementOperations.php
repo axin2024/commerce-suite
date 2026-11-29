@@ -112,13 +112,70 @@ trait ProcurementOperations
         return $this->rows('SELECT id,company_code,billing_name FROM procurement_companies WHERE manager_id=? ORDER BY id', [$actor]);
     }
 
-    public function procurementStores(int $actor, ?int $store = null): array
+    public function previewProcurementApprover(int $actor,int $company,string $email,?int $store): array
     {
-        $sql = 'SELECT s.*,c.billing_name,c.manager_id,c.accepting_requests,m.duty FROM procurement_stores s
+        return $this->transaction(fn() => $this->procurementApproverChange($actor,$company,$email,$store));
+    }
+
+    public function updateProcurementApprover(int $actor,int $company,string $email,?int $store,string $revision): void
+    {
+        $this->transaction(function () use ($actor,$company,$email,$store,$revision) {
+            $change = $this->procurementApproverChange($actor,$company,$email,$store);
+            if (!hash_equals($change['revision'],$revision)) {
+                throw new RuleViolation('门店或授权已变化，请重新预览审批范围。',409);
+            }
+            $before = $after = [];
+            foreach ($change['stores'] as $row) {
+                $storeId = (int)$row['id'];
+                if ($row['before']) $before[] = $storeId;
+                if ($row['after']) $after[] = $storeId;
+                if ($row['before'] && !$row['after']) {
+                    $this->query('DELETE FROM procurement_store_approvers WHERE store_id=? AND user_id=?',[$storeId,$change['user_id']]);
+                } elseif (!$row['before'] && $row['after']) {
+                    $this->query('INSERT INTO procurement_store_approvers (store_id,user_id) VALUES (?,?)',[$storeId,$change['user_id']]);
+                }
+            }
+            if ($before!==$after) {
+                $this->audit($actor,'procurement.approval.scope',$company,
+                    ['member'=>$change['user_id'],'before'=>$before,'after'=>$after]);
+            }
+        });
+    }
+
+    private function procurementApproverChange(int $actor,int $company,string $email,?int $store): array
+    {
+        $legal = $this->one('SELECT id,manager_id FROM procurement_companies WHERE id=? AND manager_id=? FOR UPDATE',[$company,$actor]);
+        if (!$legal) {
+            throw new RuleViolation('无权管理此采购组织。',404);
+        }
+        $member = $this->procurementBuyer($email);
+        if ($member===$actor) {
+            throw new RuleViolation('法人负责人已经拥有其全部门店的审批权限。');
+        }
+        $branches = $this->rows('SELECT s.id,s.name,s.store_code,p.user_id IS NOT NULL AS has_approval
+            FROM procurement_stores s LEFT JOIN procurement_store_approvers p ON p.store_id=s.id AND p.user_id=?
+            WHERE s.company_id=? ORDER BY s.id',[$member,$company]);
+        if ($store!==null && $store!==0 && !in_array($store,array_map('intval',array_column($branches,'id')),true)) {
+            throw new RuleViolation('该门店不在所选结算法人下。',404);
+        }
+        $stores = [];
+        foreach ($branches as $branch) {
+            $stores[] = ['id'=>(int)$branch['id'],'name'=>$branch['name'],'code'=>$branch['store_code'],
+                'before'=>(bool)$branch['has_approval'],'after'=>$store===null || $store===(int)$branch['id']];
+        }
+        $revision = hash('sha256',json_encode([$actor,$company,$member,$store,$stores],JSON_THROW_ON_ERROR));
+        return ['company'=>$company,'email'=>trim($email),'user_id'=>$member,'selected_store'=>$store,'stores'=>$stores,'revision'=>$revision];
+    }
+
+    public function procurementStores(int $actor, ?int $store = null,bool $includeApprovalScope = false): array
+    {
+        $sql = 'SELECT s.*,c.billing_name,c.manager_id,c.accepting_requests,m.duty,p.user_id IS NOT NULL AS approval_delegate
+            FROM procurement_stores s
             JOIN procurement_companies c ON c.id=s.company_id
             LEFT JOIN procurement_members m ON m.store_id=s.id AND m.user_id=?
-            WHERE (c.manager_id=? OR m.user_id IS NOT NULL)';
-        $params = [$actor, $actor];
+            LEFT JOIN procurement_store_approvers p ON p.store_id=s.id AND p.user_id=?
+            WHERE (c.manager_id=? OR m.user_id IS NOT NULL' . ($includeApprovalScope ? ' OR p.user_id IS NOT NULL' : '') . ')';
+        $params = [$actor,$actor,$actor];
         if ($store !== null) {
             $sql .= ' AND s.id=?';
             $params[] = $store;
