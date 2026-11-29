@@ -188,3 +188,4 @@ try {
     <?php endforeach; endif; ?>
 </section>
 <?php endforeach; endif; ?>
+<script src="/procurement-approval.js" defer></script>

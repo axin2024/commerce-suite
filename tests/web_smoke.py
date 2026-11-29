@@ -937,6 +937,48 @@ except urllib.error.HTTPError as error:
     assert error.code == 404
 else:
     raise AssertionError("revoked receiver retained order access")
+if approval_browser := os.getenv("COMMERCE_TEST_APPROVAL_BROWSER"):
+    deadline = (datetime.now(timezone.utc) + timedelta(seconds=12)).replace(microsecond=0)
+    approvals = []
+    assert "法人授信额度已保存" in finance.submit(procurement, "procurement_limit", company=company_id, credit=500000)
+    for width in (1440, 390):
+        code = f"APPROVAL-{width}"
+        approval_store = buyer.submit(procurement, "procurement_store", company=company_id,
+                                      code=code, name=code, center=code, address="采购验收路")
+        approval_store_id = re.search(r'href="/\?page=procurement&amp;store=(\d+)">' + code + "</a>", approval_store)[1]
+        approval_url = f"{procurement}&store={approval_store_id}"
+        billing_month = (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y-%m")
+        assert "月度预算已保存" in buyer.submit(approval_url, "procurement_budget", store=approval_store_id,
+                                             period=billing_month, limit=200000, threshold=100)
+        tender = buyer.submit(approval_url, "procurement_tender", store=approval_store_id, subject=code,
+                              deadline=deadline.strftime("%Y-%m-%dT%H:%M:%S"), lines="一批,60\n二批,40",
+                              **{"shops[]": [supplier_id]})
+        rfq_id = re.search(r"询价单 #(\d+) 已发送", tender)[1]
+        offer = north.submit(procurement, "procurement_bid", rfq=rfq_id, revision=0, freight=600,
+                             **{"products[1]": part_a, "products[2]": part_a})
+        bid_id = re.search(r"报价 #(\d+) 已记录", offer)[1]
+        approvals.append({"url": approval_url, "store": approval_store_id, "rfq": rfq_id, "bid": bid_id})
+    time.sleep(max(0, deadline.timestamp() - time.time() + 1))
+    for approval in approvals:
+        url = approval["url"]
+        store = approval["store"]
+        pending_page = buyer.submit(url, "procurement_award", rfq=approval["rfq"], bid=approval["bid"],
+                                    store=store, ship_to=store, key=uuid4().hex, **{"qty[1]": 60, "qty[2]": 40})
+        approval["award"] = extract(forms(pending_page, "procurement_decision")[0], "award")
+        decision = {"store": store, "award": approval["award"], "qty[1]": 60, "qty[2]": 0}
+        missing_reason = buyer.submit(url, "procurement_decision", **decision)
+        assert forms(missing_reason, "procurement_decision") and "审批回执 #" not in missing_reason
+        try:
+            unauthorized = receiving_user.submit("/?page=account", "procurement_decision", **decision, reason="模拟未授权提交")
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
+        else:
+            assert "未找到需要审批的授标" in unauthorized
+    subprocess.run(["node", approval_browser, BASE, json.dumps({"approvals": approvals})], check=True)
+    for approval in approvals:
+        reread = buyer.load(approval["url"])
+        assert "审批回执 #" in reread and "审批后余额 ¥1,454.00" in reread and "已批准 0 / 40 件" in reread
+        assert "成本中心可用预算 ¥1,454.00" in reread and not forms(reread, "procurement_decision")
 preview_page = north.load(f"{procurement}&preview_company={company_id}&preview_sku={part_a}&quantity=100&date=2027-01-01")
 assert "100–200 件 · 单价 ¥9.00" in preview_page
 if price_book_evidence := os.getenv("COMMERCE_TEST_AGREEMENT_EVIDENCE"):

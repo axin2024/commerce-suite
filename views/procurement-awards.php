@@ -1,16 +1,30 @@
 <?php foreach ($app->procurementStoreAwards($id,(int)$store['id'],$orderFilter ?: null) as $award): ?>
-<section><h4>授标 #<?= e($award['id']) ?> · <?= e($award['subject']) ?></h4>
+<section id="award-<?= e($award['id']) ?>" aria-labelledby="award-title-<?= e($award['id']) ?>"><h4 id="award-title-<?= e($award['id']) ?>">授标 #<?= e($award['id']) ?> · <?= e($award['subject']) ?></h4>
 <p><?= e($award['supplier']) ?> · 获选报价 #<?= e($award['bid_id']) ?> · 版本 <?= e($award['bid_revision']) ?></p>
 <p><?= e(['pending'=>'待总部审批','approved'=>'已批准','rejected'=>'已驳回','ordered'=>'已下单'][$award['status']]) ?>
 · 金额 <?= cash($award['total_minor']) ?> · 成本中心可用预算 <?= cash($award['remaining_minor']) ?>
 <?php if ((int)$store['manager_id']===$id): ?> · 法人可用授信 <?= cash($award['credit_available_minor']) ?><?php endif; ?>
 <?php if ($award['order_id']): ?> · <a href="/?page=procurement&amp;store=<?= e($store['id']) ?>&amp;order=<?= e($award['order_id']) ?>">采购订单 #<?= e($award['order_id']) ?></a> · <?= e($award['delivery_state']) ?><?php endif; ?></p>
 <?php if ($award['decision_reason']): ?><p>审批意见 · <?= e($award['decision_reason']) ?></p><?php endif; ?>
+<?php if ($award['decision_id']): ?><p>审批回执 #<?= e($award['decision_id']) ?>
+<?php if ($award['decision_remaining_minor'] !== null): ?> · 审批后余额 <?= cash($award['decision_remaining_minor']) ?><?php endif; ?></p>
+<ul class="approval-result"><?php foreach ($award['lines'] as $line): ?>
+    <li><?= e($line['specification']) ?> · 已批准 <?= e($line['approved_qty']) ?> / <?= e($line['requested_qty']) ?> 件</li>
+<?php endforeach; ?></ul><?php endif; ?>
 <?php if ($award['status']==='pending' && (int)$store['manager_id']===$id):
     form('procurement_decision'); echo field('award',$award['id']),field('store',$store['id']); ?>
+<p><?= e($award['cost_center']) ?> · <?= e(substr($award['budget_period'],0,7)) ?>预算 · 运费 <?= cash($award['freight_minor']) ?></p>
 <?php foreach ($award['lines'] as $line): ?><label><?= e($line['specification']) ?> · 批准数量（填 0 驳回本行）
-    <input required name="qty[<?= e($line['line_no']) ?>]" type="number" min="0" max="<?= e($line['requested_qty']) ?>" value="<?= e($line['requested_qty']) ?>"></label>
-<?php endforeach; ?><label>核减或驳回理由 <input name="reason" maxlength="200"></label><button>确认审批</button></form>
+    <small>申请 <?= e($line['requested_qty']) ?> 件 · 单价 <?= cash($line['price_minor']) ?></small>
+    <input required name="qty[<?= e($line['line_no']) ?>]" type="number" min="0" max="<?= e($line['requested_qty']) ?>" value="<?= e($line['requested_qty']) ?>" data-approval-price="<?= e($line['price_minor']) ?>"></label>
+<?php endforeach; ?>
+<label>核减或驳回理由 <input name="reason" maxlength="200"></label>
+<dl class="approval-budget" data-approval-budget data-remaining="<?= e($award['remaining_minor']) ?>" data-request="<?= e($award['total_minor']) ?>" data-freight="<?= e($award['freight_minor']) ?>">
+    <div><dt>剩余预算</dt><dd><?= cash($award['remaining_minor']) ?></dd></div>
+    <div><dt>申请额（已占用）</dt><dd><?= cash($award['total_minor']) ?></dd></div>
+    <div><dt id="approval-balance-<?= e($award['id']) ?>">预计审批后余额</dt><dd><output aria-labelledby="approval-balance-<?= e($award['id']) ?>"><?= cash($award['remaining_minor']) ?></output></dd></div>
+</dl>
+<button>确认审批</button></form>
 <?php endif; ?>
 <?php if ($award['order_id']): ?>
 <?php $canReceive = (int)$store['manager_id']===$id || $store['duty']==='receiver'; if ($canReceive):

@@ -303,12 +303,18 @@ $app->setProcurementBudget($buyer,$storeEast,$month,200000,500);
 $pending = $app->proposeProcurementAward($buyer,$loser[1],$loser[2],$storeEast,$selected,'manual-review');
 same(['pending',null],[$pending['status'],$pending['order_id']],'above threshold needs headquarters approval');
 denied(fn() => $app->decideProcurementAward($otherBuyer,(int)$pending['award_id'],[],'撤销'),'unassigned buyer cannot reject');
-$app->decideProcurementAward($buyer,(int)$pending['award_id'],[],'调整到货批次');
+$rejected = $app->decideProcurementAward($buyer,(int)$pending['award_id'],[],'调整到货批次');
 same(110000,$remaining(),'rejection releases entire budget hold');
+same(110000,(int)$rejected['remaining_minor'],'rejection receipt includes the balance after release');
 $revised = $app->proposeProcurementAward($buyer,$loser[1],$loser[2],$storeEast,$selected,'revised-award');
 $partial = $app->decideProcurementAward($buyer,(int)$revised['award_id'],[['line'=>1,'qty'=>60]],'暂缓第二批');
 same(54000,(int)$partial['credit_reserved_minor'],'partial approval freezes approved quantity only');
 same(56000,$remaining(),'partial approval releases rejected quantity only');
+same(56000,(int)$partial['remaining_minor'],'partial approval receipt includes the balance after release');
+same(true,(int)$partial['decision_id']>(int)$rejected['decision_id'] && (int)$rejected['decision_id']>0,
+    'each approval action is tied to its own audit receipt');
+same($rejected,$app->decideProcurementAward($buyer,(int)$pending['award_id'],[],'调整到货批次'),
+    'decision replay returns original audit receipt and balance after a later award');
 $pOrder = (int)$orderReceipt['order_id'];
 denied(fn() => $app->receiveProcurementLine($otherBuyer,$pOrder,1,'DOCK-1',60,0),'revoked purchaser cannot receive shipment');
 $firstReceipt = $app->receiveProcurementLine($buyer,$pOrder,1,'DOCK-1',60,0);

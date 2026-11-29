@@ -421,6 +421,45 @@ async function verifyReturnLedger(browser, width, fixture) {
   } finally { await page.context().close(); }
 }
 
+async function verifyProcurementApproval(browser, width, fixture) {
+  const page = await browser.newPage({viewport: {width, height: 900}});
+  try {
+    await signIn(page, 'buyer@example.test', 'CommerceDemo-2026');
+    await page.goto(new URL(fixture.url, origin).href);
+    const card = page.locator(`#award-${fixture.award}`);
+    const summary = card.locator('[data-approval-budget]');
+    const first = card.getByRole('spinbutton', {name: /^一批 · 批准数量/});
+    const second = card.getByRole('spinbutton', {name: /^二批 · 批准数量/});
+    const reason = card.getByRole('textbox', {name: '核减或驳回理由'});
+    const confirm = card.getByRole('button', {name: '确认审批', exact: true});
+    const balance = expected => summary.locator('output').filter({hasText: expected}).waitFor();
+    await summary.getByText('¥906.00', {exact: true}).waitFor();
+    await summary.getByText('¥1,094.00', {exact: true}).first().waitFor();
+    await balance('¥1,094.00');
+    await type(page, first, '0');
+    await type(page, second, '0');
+    await balance('¥2,000.00');
+    assert.equal(await reason.evaluate(node => node.validity.valid), false);
+    await type(page, first, '60');
+    await balance('¥1,454.00');
+    await type(page, reason, '二批待供应商补件');
+    assert.equal(await reason.evaluate(node => node.validity.valid), true);
+    assert.ok(await summary.evaluate(node => node.getBoundingClientRect().bottom <= node.nextElementSibling.getBoundingClientRect().top));
+    await fit(page);
+    await screenshot(summary, 'approval-preview', width);
+    await Promise.all([page.waitForNavigation(), press(page, confirm)]);
+    const receipt = card.getByText(/审批回执 #\d+ · 审批后余额 ¥1,454\.00/);
+    await receipt.waitFor();
+    await card.getByText('审批意见 · 二批待供应商补件', {exact: true}).waitFor();
+    await card.getByText('一批 · 已批准 60 / 60 件', {exact: true}).waitFor();
+    await card.getByText('二批 · 已批准 0 / 40 件', {exact: true}).waitFor();
+    await fit(page);
+    await screenshot(card.getByRole('list').filter({hasText: '已批准 0'}), 'approval-quantities', width);
+    return {width, award: fixture.award, decision_id: Number((await receipt.innerText()).match(/#(\d+)/)[1]),
+      remaining_minor: 145400, keyboard: true};
+  } finally { await page.context().close(); }
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.COMMERCE_TEST_CHROME, headless: true});
   try {
@@ -428,7 +467,9 @@ async function run() {
     const proof = [];
     const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
     for (const width of [1440, 390]) {
-      if (process.env.COMMERCE_TEST_RETURN_BROWSER) {
+      if (process.env.COMMERCE_TEST_APPROVAL_BROWSER) {
+        proof.push(await verifyProcurementApproval(browser, width, fixture.approvals[width === 1440 ? 0 : 1]));
+      } else if (process.env.COMMERCE_TEST_RETURN_BROWSER) {
         proof.push(await verifyReturnLedger(browser, width, fixture));
       } else if (process.env.COMMERCE_TEST_FULFILLMENT) {
         proof.push(await verifyFulfillment(browser, width));

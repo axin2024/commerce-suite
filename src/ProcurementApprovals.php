@@ -17,13 +17,17 @@ trait ProcurementApprovals
         if (!$this->procurementStores($actor,$store)) {
             return [];
         }
-        $sql = 'SELECT a.*,o.id AS order_id,q.subject,offer.revision AS bid_revision,sh.name AS supplier,
-            b.limit_minor-b.used_minor AS remaining_minor,
+        $sql = "SELECT a.*,o.id AS order_id,q.subject,offer.revision AS bid_revision,offer.freight_minor,sh.name AS supplier,
+            b.cost_center,b.period AS budget_period,b.limit_minor-b.used_minor AS remaining_minor,
+            d.id AS decision_id, d.details->>'$.remaining_minor' AS decision_remaining_minor,
             c.credit_limit_minor-COALESCE((SELECT SUM(ce.amount_minor) FROM procurement_credit_entries ce WHERE ce.company_id=c.id),0) AS credit_available_minor
             FROM procurement_awards a JOIN procurement_rfqs q ON q.id=a.rfq_id JOIN procurement_budgets b ON b.id=a.budget_id
             JOIN procurement_bids offer ON offer.id=a.bid_id JOIN shops sh ON sh.id=offer.shop_id
             JOIN procurement_companies c ON c.id=a.company_id
-            LEFT JOIN procurement_orders o ON o.award_id=a.id WHERE a.ship_to=?';
+            LEFT JOIN procurement_orders o ON o.award_id=a.id
+            LEFT JOIN audit_log d ON d.id=(SELECT id FROM audit_log WHERE action='procurement.award.decided'
+                AND entity_id=a.id AND actor_id=a.decided_by ORDER BY id DESC LIMIT 1)
+            WHERE a.ship_to=?";
         $params = [$store];
         if ($order!==null) {
             $sql .= ' AND o.id=?';
@@ -207,7 +211,7 @@ trait ProcurementApprovals
             }
             if ($a['status']!=='pending') {
                 if ((int)$a['decided_by']===$manager && $quantities==$approved && $reason===($a['decision_reason'] ?? '')) {
-                    return $this->procurementAwardResult($award);
+                    return $this->procurementDecisionResult($award,$manager);
                 }
                 throw new RuleViolation('该授标已处理。',409);
             }
@@ -233,9 +237,21 @@ trait ProcurementApprovals
             if ($total) {
                 $this->confirmProcurementOrder($award);
             }
-            $this->audit($manager,'procurement.award.decided',$award,['decision'=>$state,'released_minor'=>$release,'reason'=>$reason]);
-            return $this->procurementAwardResult($award);
+            $remaining = (int)$this->one('SELECT limit_minor-used_minor AS remaining_minor FROM procurement_budgets WHERE id=?',
+                [$a['budget_id']])['remaining_minor'];
+            $this->audit($manager,'procurement.award.decided',$award,[
+                'decision'=>$state,'released_minor'=>$release,'remaining_minor'=>$remaining,'reason'=>$reason,
+            ]);
+            return $this->procurementDecisionResult($award,$manager);
         });
+    }
+
+    private function procurementDecisionResult(int $award,int $manager): array
+    {
+        $decision = $this->one("SELECT id AS decision_id,details->>'$.remaining_minor' AS remaining_minor
+            FROM audit_log WHERE action='procurement.award.decided' AND entity_id=? AND actor_id=? ORDER BY id DESC LIMIT 1",
+            [$award,$manager]);
+        return $this->procurementAwardResult($award) + ($decision ?? ['decision_id'=>null,'remaining_minor'=>null]);
     }
 
     private function procurementAwardResult(int $award): array

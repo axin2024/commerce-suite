@@ -76,6 +76,13 @@ main { min-height: 70vh; padding-block: 1.5rem 2.5rem; }
 .record p { margin: .15rem 0 0; }
 .return-timeline { margin: .5rem 0; padding-inline-start: 1.35rem; }
 .return-timeline li { margin-block: .2rem; }
+.approval-budget {
+    display: grid; gap: .5rem 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    margin: .85rem 0; padding: .75rem; border: 1px solid var(--line); border-radius: 8px; background: #f1f5ec;
+}
+.approval-budget dt { color: var(--muted); }
+.approval-budget dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.approval-result { padding-inline-start: 1.35rem; }
 #ledger tr:target, #return-refunds .record:target { background: #edf2e8; }
 #return-refunds .record:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 .coupon-card { border-top: 1px solid var(--line); padding-block: .55rem; overflow-wrap: anywhere; }
