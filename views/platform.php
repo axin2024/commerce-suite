@@ -36,28 +36,21 @@ $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT
     <?php if (!$shops): ?><p class="muted">暂无店铺。</p><?php endif; ?>
     <?php foreach ($shops as $shop): ?>
         <div class="record">
-            <div><a href="/?page=platform&amp;shop=<?= e($shop['id']) ?>#ledger"><?= e($shop['name']) ?></a> <?= badge($shop['status']) ?>
+            <div>
+                <?php if ($role === 'admin'): ?>
+                    <a href="/?page=shop_review&amp;shop=<?= e($shop['id']) ?>"><?= e($shop['name']) ?></a>
+                <?php else: ?>
+                    <a href="/?page=platform&amp;shop=<?= e($shop['id']) ?>#ledger"><?= e($shop['name']) ?></a>
+                <?php endif; ?>
+                <?= badge($shop['status']) ?>
                 <p class="muted"><?= $shop['kind'] === 'platform' ? '平台自营' : '入驻商家' ?> · 佣金 <?= e($shop['commission_bps'] / 100 . '%') ?>
                     · 未结净额 <?= cash($shop['net']) ?> · <?= e($shop['entries']) ?> 笔</p>
                 <?php if ($role === 'admin'): ?>
                     <p>收款主体 <?= e($shop['payee_name'] ?? '未登记') ?> · 协议 <?= e($shop['agreement_version'] ?? '未确认') ?></p>
                 <?php endif; ?>
             </div>
-            <?php if ($role === 'admin' && $shop['status'] === 'pending'):
-                form('review'); echo field('shop', $shop['id']); ?>
-                <div class="inline"><?php if ($shop['agreement_version']): ?><button name="decision" value="approve">通过</button><?php endif; ?>
-                    <button class="secondary" name="decision" value="reject">拒绝</button></div>
-                </form>
-            <?php endif; ?>
+            <?php if ($role === 'admin') { require __DIR__ . '/shop_review_actions.php'; } ?>
             <?php if ($role === 'admin' && in_array($shop['status'], ['active', 'suspended'], true)): ?>
-                <?php if ($shop['legacy_payee_request']): ?>
-                    <details><summary>复核补录的收款主体</summary>
-                        <p><?= e($shop['legacy_payee_request']) ?></p>
-                        <?php form('review_legacy_payee'); echo field('shop', $shop['id']), field('payee', $shop['legacy_payee_request']); ?>
-                        <button name="decision" value="approve">确认主体</button>
-                        <button class="secondary" name="decision" value="reject">退回</button></form>
-                    </details>
-                <?php endif; ?>
                 <details><summary><?= $shop['status'] === 'active' ? '暂停营业' : '恢复营业' ?></summary>
                     <?php form('shop_status'); echo field('shop', $shop['id']), field('decision', $shop['status'] === 'active' ? 'suspend' : 'resume'); ?>
                     <label>原因<input name="reason" maxlength="250" required></label>

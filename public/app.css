@@ -82,6 +82,9 @@ main { min-height: 70vh; padding-block: 1.5rem 2.5rem; }
 .cart-coupons > summary { cursor: pointer; font-weight: 700; }
 .suborder { margin-top: .55rem; }
 .suborder .record { border-top-style: dashed; }
+.shop-application { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem 1rem; margin: .7rem 0; }
+.shop-application dt { color: var(--muted); }
+.shop-application dd { margin: 0; overflow-wrap: anywhere; }
 .badge { display: inline-block; border-radius: 999px; padding: .15em .6em; background: #edf0e9; color: #46574a; font-size: .76rem; vertical-align: middle; }
 .badge.pending, .badge.unpaid, .badge.ready, .badge.pickup_pending { background: #f8e8c5; color: #644719; }
 .badge.active, .badge.paid, .badge.fulfilled, .badge.approved, .badge.pickup_prepared { background: #d8eedc; color: #245137; }

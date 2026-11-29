@@ -430,11 +430,16 @@ try {
                     }
                     break;
                 case 'review':
+                    $shop = number('shop');
+                    if ($role === 'admin' && input('return_to_review') === '1') {
+                        $next = 'shop_review';
+                        $nextParams = ['shop' => $shop];
+                    }
                     $decision = input('decision');
                     if (!in_array($decision, ['approve', 'reject'], true)) {
                         throw new RuleViolation('店铺审核操作无效。');
                     }
-                    $app->reviewShop($id, number('shop'), $decision === 'approve');
+                    $app->reviewShop($id, $shop, $decision === 'approve');
                     break;
                 case 'shop_agreement':
                     $app->submitShopAgreement($id, input('payee'));
@@ -617,11 +622,16 @@ try {
                     $app->inspectReturn($id, number('refund'), number('accepted', 0, 99), number('restocked', 0, 99), input('note'));
                     break;
                 case 'review_legacy_payee':
+                    $shop = number('shop');
+                    if ($role === 'admin' && input('return_to_review') === '1') {
+                        $next = 'shop_review';
+                        $nextParams = ['shop' => $shop];
+                    }
                     $decision = input('decision');
                     if (!in_array($decision, ['approve', 'reject'], true)) {
                         throw new RuleViolation('请选择收款主体核验结果。');
                     }
-                    $app->reviewLegacyPayee($id, number('shop'), input('payee'), $decision === 'approve');
+                    $app->reviewLegacyPayee($id, $shop, input('payee'), $decision === 'approve');
                     break;
                 case 'settlement_freeze':
                     $next = 'settlements';
@@ -699,6 +709,7 @@ try {
         'home' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'cart' => ['guest', 'buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
+        'shop_review' => ['admin'],
         'settlements' => ['admin', 'finance', 'merchant', 'payout'],
         'channel_bills' => ['finance', 'merchant'],
         'merchant_orders' => ['merchant'], 'sales_channels' => ['merchant'],
@@ -764,6 +775,18 @@ try {
         || ($page === 'sales_channels' && !Commerce::canManage($user, 'owner'))) {
         http_response_code(403);
         $page = 'account';
+    }
+    if ($page === 'shop_review') {
+        $shopId = filter_var($_GET['shop'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$shopId) {
+            http_response_code(400);
+            exit('无效的店铺编号。');
+        }
+        $shop = $app->rows('SELECT * FROM shops WHERE id=?', [$shopId])[0] ?? null;
+        if (!$shop) {
+            http_response_code(404);
+            exit('未找到该店铺。');
+        }
     }
     $procurementStores = [];
     if ($page === 'procurement' && $role === 'buyer') {

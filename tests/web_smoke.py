@@ -418,7 +418,7 @@ owner.submit("/?page=account", "register", email=owner_email, password=password,
 assert "确认协议并提交审核" in owner.load("/?page=merchant")
 owner.submit("/?page=merchant", "shop_agreement", payee=shop_name)
 platform = admin.load("/?page=platform")
-match = re.search(rf'page=platform&amp;shop=(\d+)#ledger">{re.escape(shop_name)}</a>', platform)
+match = re.search(rf'page=shop_review&amp;shop=(\d+)">{re.escape(shop_name)}</a>', platform)
 assert match, "merchant application missing"
 shop_id = match[1]
 assert "marketplace-1" in platform

@@ -37,12 +37,13 @@ async function fit(page) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
-async function signIn(page, email, password, register = false) {
+async function signIn(page, email, password, register = false, shopName = '') {
   page.setDefaultTimeout(9000);
   await page.goto(new URL('/?page=account', origin).href);
   const form = page.getByRole('heading', {name: register ? '注册' : '登录', exact: true}).locator('..');
   await type(page, form.getByLabel('邮箱'), email);
   await type(page, form.getByLabel('密码'), password);
+  if (shopName) await type(page, form.getByLabel(/^店铺名称/), shopName);
   await Promise.all([page.waitForNavigation(), press(page, form.getByRole('button', {name: register ? '创建账号' : '登录', exact: true}))]);
   await page.goto(new URL('/?page=account', origin).href);
   await page.getByRole('heading', {name: email, exact: true}).waitFor();
@@ -333,6 +334,60 @@ async function verifyFulfillment(browser, width) {
   }
 }
 
+async function verifyShopReview(browser, width) {
+  const owner = await browser.newPage({viewport:{width,height:900}});
+  const admin = await browser.newPage({viewport:{width,height:900}});
+  const finance = await browser.newPage({viewport:{width,height:900}});
+  try {
+    const shop = `入驻验收-${width}`;
+    const payee = `样例商行-${width}`;
+    const email = `onboarding-${randomUUID()}@example.test`;
+    await signIn(owner, email, 'CommerceFixture-2026', true, shop);
+    await owner.goto(new URL('/?page=merchant#business', origin).href);
+    const intake = owner.locator('#business');
+    await intake.getByText('缺少主体名称', {exact:true}).waitFor();
+    await intake.getByText('待确认协议', {exact:true}).waitFor();
+    await signIn(admin, 'admin@example.test', 'CommerceDemo-2026');
+    await admin.goto(new URL('/?page=platform#shops', origin).href);
+    await press(admin, admin.getByRole('link', {name:shop, exact:true}));
+    await admin.getByRole('heading', {name:`${shop} · 入驻审查`, exact:true}).waitFor();
+    const reviewURL = admin.url();
+    const shopId = new URL(reviewURL).searchParams.get('shop');
+    const subject = admin.getByRole('region', {name:`经营主体 · 店铺 #${shopId}`, exact:true});
+    const history = admin.getByRole('region', {name:'审查记录', exact:true});
+    await subject.getByText('缺少主体名称', {exact:true}).waitFor();
+    await subject.getByText('待确认协议', {exact:true}).waitFor();
+    await history.getByRole('heading', {name:/提交入驻申请 · #\d+/}).waitFor();
+    assert.equal(await subject.getByRole('button', {name:'通过', exact:true}).count(), 0);
+    await screenshot(subject, 'onboarding-missing', width);
+    await Promise.all([admin.waitForNavigation(), press(admin, subject.getByRole('button', {name:'拒绝', exact:true}))]);
+    assert.equal(admin.url(), reviewURL);
+    await history.getByRole('heading', {name:/入驻拒绝 · #\d+/}).waitFor();
+    await owner.reload();
+    await type(owner, intake.getByLabel('收款主体名称'), payee);
+    await Promise.all([owner.waitForNavigation(), press(owner, intake.getByRole('button', {name:'确认协议并提交审核'}))]);
+    await intake.getByText(payee, {exact:true}).waitFor();
+    await admin.reload();
+    await subject.getByText(payee, {exact:true}).waitFor();
+    await Promise.all([admin.waitForNavigation(), press(admin, subject.getByRole('button', {name:'通过', exact:true}))]);
+    assert.equal(admin.url(), reviewURL);
+    await history.getByRole('heading', {name:/入驻通过 · #\d+/}).waitFor();
+    const audit = await history.getByRole('heading', {level:3}).allTextContents();
+    assert.deepEqual(audit.map(item => item.split(' · #')[0]), ['入驻通过', '提交结算协议', '入驻拒绝', '提交入驻申请']);
+    await history.getByText(`收款主体 ${payee}`, {exact:true}).waitFor();
+    assert.ok((await history.innerText()).includes(email));
+    await fit(admin);
+    await screenshot(history, 'onboarding-record', width);
+    assert.equal((await admin.request.get(new URL('/?page=shop_review&shop=2147483647', origin).href)).status(), 404);
+    assert.equal((await owner.request.get(reviewURL)).status(), 403);
+    await signIn(finance, 'finance@example.test', 'CommerceDemo-2026');
+    assert.equal((await finance.request.get(reviewURL)).status(), 403);
+    return {width, shop:shopId, audit, owner_http:403, finance_http:403};
+  } finally {
+    await Promise.all([owner.context().close(), admin.context().close(), finance.context().close()]);
+  }
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.COMMERCE_TEST_CHROME, headless: true});
   try {
@@ -342,6 +397,8 @@ async function run() {
     for (const width of [1440, 390]) {
       if (process.env.COMMERCE_TEST_FULFILLMENT) {
         proof.push(await verifyFulfillment(browser, width));
+      } else if (process.env.COMMERCE_TEST_SHOP_REVIEW) {
+        proof.push(await verifyShopReview(browser, width));
       } else if (couponFixture) {
         const buyer = await browser.newPage({viewport:{width,height:900}});
         try { proof.push(await verifyCartCoupons(buyer, width, couponFixture)); }

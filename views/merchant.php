@@ -28,10 +28,7 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
 <?php if ($isOwner): ?>
 <section class="panel" id="business">
     <h2>入驻资料</h2>
-    <?php if ($canOperate): ?>
-        <p>收款主体 <?= e($shop['payee_name'] ?? '旧版入驻记录未登记') ?> · 协议 <?= e($shop['agreement_version'] ?? '旧版未登记') ?></p>
-        <?php if ($shop['legacy_payee_request']): ?><p>待平台核验 <?= e($shop['legacy_payee_request']) ?></p><?php endif; ?>
-    <?php endif; ?>
+    <?php require __DIR__ . '/shop_application.php'; ?>
     <?php if (!$canOperate || ($shop['payee_name'] === null && $shop['agreement_version'] === null)): ?>
         <?php form('shop_agreement'); ?>
         <label>收款主体名称<input name="payee" value="<?= e($shop['legacy_payee_request'] ?? $shop['payee_name']) ?>" maxlength="160" required></label>
