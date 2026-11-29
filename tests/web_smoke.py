@@ -936,6 +936,11 @@ assert "收货超出剩余 0 件" in buyer.submit(store_url,"procurement_receive
 print("Procurement award HTTP flow passed: sealed opening, order and credit readback, replay and conflicting key.")
 
 receipt_id = int(extract(forms(received,"procurement_return")[0],"receipt"))
+allocation_browser = os.environ.get("COMMERCE_TEST_ALLOCATION_BROWSER")
+if allocation_browser:
+    second_received = buyer.submit(store_url,"procurement_receive",**{**receipt_fields,"line":2,
+        "delivery_ref":"DOCK-WEB-SECOND","accepted":40})
+    assert "签收回执 #" in second_received and "¥360.00" in second_received
 current_month = datetime.now(timezone.utc).strftime("%Y-%m")
 month_end = finance.submit(procurement,"procurement_close",company=company_id,month=current_month)
 statement_id = int(re.search(r"法人账单 #(\d+) 已关账", month_end)[1])
@@ -944,7 +949,7 @@ def download(session, kind, document):
     return list(csv.DictReader(body.splitlines()))
 
 frozen = download(finance,"statement",statement_id)
-assert len(frozen) == 1 and int(frozen[0]["amount_minor"]) == 54000
+assert [int(row["amount_minor"]) for row in frozen] == ([54000,36000] if allocation_browser else [54000])
 returned = buyer.submit(store_url,"procurement_return",store=store_id,receipt=receipt_id,reference="RETURN-WEB",quantity=10)
 credit_id = int(re.search(r"退货贷项 #(\d+) 已入账",returned)[1])
 credit_row, = download(finance,"credit",credit_id)
@@ -961,6 +966,13 @@ applied = finance.submit(procurement,"procurement_allocate",bank=extract(bank_fo
 assert "核销回执 #" in applied and "待核销 ¥0.00" in applied
 assert "待核销 ¥0.00" in finance.upload_bill(csv_text,company=company_id,csrf=extract(applied,"csrf"))[1]
 print("Procurement month close and credit export passed:",json.dumps({"receipt":received_row,"statement":frozen[0],"credit":credit_row}))
+if allocation_browser:
+    references = ["BANK-DESKTOP","BANK-MOBILE"]
+    sample = "bank_ref,value_date,amount_minor\n" + "".join(f"{ref},{current_month}-01,30000\n" for ref in references)
+    finance.upload_bill(sample,company=company_id,csrf=extract(applied,"csrf"))
+    fixture = {"url":procurement,"references":references,"statement":statement_id,
+               "lines":[int(row["billing_line_id"]) for row in frozen]}
+    subprocess.run(["node",allocation_browser,BASE,json.dumps(fixture)],check=True)
 
 receiving_user = Session()
 receiver_email = f"warehouse-{uuid4().hex[:12]}@example.test"

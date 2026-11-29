@@ -36,6 +36,26 @@ function number(string $key, int $min = 1, int $max = PHP_INT_MAX): int
     return $value;
 }
 
+function procurementAllocationAmounts(): array
+{
+    $lines = $_POST['lines'] ?? [];
+    $amounts = $_POST['amounts'] ?? [];
+    if (!is_array($lines) || !is_array($amounts) || count($lines)>100) {
+        throw new RuleViolation('请选择 1 至 100 笔应收。');
+    }
+    $selected = [];
+    foreach ($lines as $value) {
+        $line = is_string($value) ? filter_var($value,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) : false;
+        $input = $line===false ? null : ($amounts[$line] ?? null);
+        $amount = is_string($input) ? filter_var($input,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) : false;
+        if ($amount===false || isset($selected[$line])) {
+            throw new RuleViolation('请核对勾选的应收行及其分配金额。');
+        }
+        $selected[$line] = $amount;
+    }
+    return $selected;
+}
+
 function billUpload(): string
 {
     $file = $_FILES['bill'] ?? null;
@@ -203,9 +223,18 @@ try {
                     redirect($next);
                 case 'procurement_allocate':
                     $next = 'procurement';
-                    $allocation = $app->allocateProcurementPayment($id,number('company'),number('bank'),number('line'),number('amount'),input('key'));
-                    $_SESSION['notice'] = "核销回执 #$allocation 已保存。";
-                    redirect($next);
+                    $bank = number('bank');
+                    $company = number('company');
+                    $nextParams = ['allocation_bank'=>$bank];
+                    if (input('allocation_mode')==='batch') {
+                        $allocations = $app->allocateProcurementBatch($id,$company,$bank,procurementAllocationAmounts(),input('key'));
+                        $receipts = '#' . implode('、#',$allocations);
+                        $_SESSION['notice'] = "核销回执 $receipts 已保存。";
+                    } else {
+                        $allocation = $app->allocateProcurementPayment($id,$company,$bank,number('line'),number('amount'),input('key'));
+                        $_SESSION['notice'] = "核销回执 #$allocation 已保存。";
+                    }
+                    redirect($next,$nextParams);
                 case 'procurement_return':
                     $next = 'procurement';
                     $nextParams = ['store'=>number('store')];

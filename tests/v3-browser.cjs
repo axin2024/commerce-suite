@@ -460,6 +460,42 @@ async function verifyProcurementApproval(browser, width, fixture) {
   } finally { await page.context().close(); }
 }
 
+async function verifyProcurementAllocation(browser, width, fixture, reference) {
+  const page = await browser.newPage({viewport: {width, height: 900}});
+  try {
+    await signIn(page, 'finance@example.test', 'CommerceDemo-2026');
+    await page.goto(new URL(fixture.url, origin).href);
+    const drawer = page.locator('details.procurement-allocation').filter({hasText: reference});
+    await press(page, drawer.locator('summary'));
+    assert.deepEqual(await drawer.locator('dl').first().locator('dd').allTextContents(), ['¥300.00','¥0.00','¥300.00']);
+    for (const [index, amount] of ['5000','15000'].entries()) {
+      const line = fixture.lines[index];
+      await press(page, drawer.getByRole('checkbox', {name: new RegExp(`应收行 #${line} ·`)}), 'Space');
+      await type(page, drawer.getByRole('spinbutton', {name: `分配到应收 #${line}（分）`, exact:true}), amount);
+    }
+    await drawer.locator('output[data-allocation-total]').getByText('¥200.00', {exact:true}).waitFor();
+    await drawer.locator('output[data-allocation-left]').getByText('¥100.00', {exact:true}).waitFor();
+    await fit(page);
+    await screenshot(drawer, 'procurement-allocation-preview', width);
+    await Promise.all([page.waitForNavigation(), press(page, drawer.getByRole('button', {name: '确认分摊'}))]);
+    const notice = page.getByText(/核销回执 #\d+、#\d+ 已保存/);
+    await notice.waitFor();
+    assert.equal(await drawer.evaluate(node => node.open), true);
+    assert.deepEqual(await drawer.locator('dl').first().locator('dd').allTextContents(), ['¥300.00','¥200.00','¥100.00']);
+    const receipts = drawer.getByRole('list', {name:'已入账的核销回执'});
+    assert.equal(await receipts.getByRole('link', {name:`原账单 #${fixture.statement}`, exact:true}).count(), 2);
+    for (const line of fixture.lines) {
+      const id = `proc-receivable-${line}`;
+      await Promise.all([page.waitForURL(url => url.hash === `#${id}`),
+        press(page, receipts.getByRole('link', {name:`应收行 #${line}`, exact:true}))]);
+      assert.equal(await page.locator(`#${id}`).evaluate(node => node === document.activeElement), true);
+    }
+    await screenshot(receipts, 'procurement-allocation-receipts', width);
+    return {width, allocation_ids:(await notice.innerText()).match(/\d+/g).map(Number), unapplied_minor:10000,
+      statement:fixture.statement, lines:fixture.lines};
+  } finally { await page.context().close(); }
+}
+
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.COMMERCE_TEST_CHROME, headless: true});
   try {
@@ -467,7 +503,9 @@ async function run() {
     const proof = [];
     const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
     for (const width of [1440, 390]) {
-      if (process.env.COMMERCE_TEST_APPROVAL_BROWSER) {
+      if (process.env.COMMERCE_TEST_ALLOCATION_BROWSER) {
+        proof.push(await verifyProcurementAllocation(browser, width, fixture, fixture.references[width === 1440 ? 0 : 1]));
+      } else if (process.env.COMMERCE_TEST_APPROVAL_BROWSER) {
         proof.push(await verifyProcurementApproval(browser, width, fixture.approvals[width === 1440 ? 0 : 1]));
       } else if (process.env.COMMERCE_TEST_RETURN_BROWSER) {
         proof.push(await verifyReturnLedger(browser, width, fixture));

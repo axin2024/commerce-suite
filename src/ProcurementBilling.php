@@ -11,6 +11,15 @@ trait ProcurementBilling
             WHERE a.bank_id=b.id),0) AS unapplied_minor FROM procurement_bank_receipts b WHERE b.company_id=? ORDER BY b.id',[$company]);
     }
 
+    public function procurementBankAllocations(int $finance,int $company): array
+    {
+        $this->actor($finance,'finance');
+        return $this->rows('SELECT a.id,a.bank_id,a.line_id,a.amount_minor,l.statement_id
+            FROM procurement_allocations a JOIN procurement_bank_receipts b ON b.id=a.bank_id
+            JOIN procurement_statement_lines l ON l.id=a.line_id AND l.company_id=b.company_id
+            WHERE b.company_id=? ORDER BY a.bank_id,a.id',[$company]);
+    }
+
     public function procurementInvoiceLines(int $finance,int $company): array
     {
         $this->actor($finance,'finance');
@@ -218,35 +227,76 @@ trait ProcurementBilling
         if ($amount<=0 || !preg_match('/^[A-Za-z0-9._-]{1,96}$/D',$key)) {
             throw new RuleViolation('请核对核销金额及请求号。');
         }
-        return $this->transaction(function () use ($finance,$company,$bank,$line,$amount,$key) {
+        return $this->allocateProcurementLines($finance,$company,$bank,[$line=>$amount],$key,false)[$line];
+    }
+
+    public function allocateProcurementBatch(int $finance,int $company,int $bank,array $amounts,string $key): array
+    {
+        $this->actor($finance,'finance');
+        if (!$amounts || count($amounts)>100 || !preg_match('/^[A-Za-z0-9._-]{1,96}$/D',$key)) {
+            throw new RuleViolation('请选择 1 至 100 笔应收并核对请求号。');
+        }
+        foreach ($amounts as $line=>$amount) {
+            if (!is_int($line) || $line<1 || !is_int($amount) || $amount<1) {
+                throw new RuleViolation('应收行或核销金额无效。');
+            }
+        }
+        ksort($amounts,SORT_NUMERIC);
+        return $this->allocateProcurementLines($finance,$company,$bank,$amounts,'batch:' . hash('sha256',$key) . ':',true);
+    }
+
+    private function allocateProcurementLines(int $finance,int $company,int $bank,array $amounts,string $key,bool $batch): array
+    {
+        return $this->transaction(function () use ($finance,$company,$bank,$amounts,$key,$batch) {
             $this->procurementBillingClock($company);
             $payment = $this->one('SELECT amount_minor FROM procurement_bank_receipts WHERE id=? AND company_id=?',[$bank,$company]);
-            $item = $this->one('SELECT l.amount_minor,r.order_id FROM procurement_statement_lines l JOIN procurement_receipts r ON r.id=l.receipt_id
-                WHERE l.id=? AND l.company_id=? AND l.statement_id IS NOT NULL AND l.amount_minor>0',[$line,$company]);
-            if (!$payment || !$item) {
+            if (!$payment) {
                 throw new RuleViolation('未找到该法人的到账流水或已关账应收行。',404);
             }
-            $old = $this->one('SELECT * FROM procurement_allocations WHERE bank_id=? AND request_key=?',[$bank,$key]);
+            $old = $batch
+                ? $this->rows('SELECT id,line_id,amount_minor FROM procurement_allocations WHERE bank_id=? AND request_key LIKE ?',
+                    [$bank,$key . '%'])
+                : $this->rows('SELECT id,line_id,amount_minor FROM procurement_allocations WHERE bank_id=? AND request_key=?',[$bank,$key]);
             if ($old) {
-                if ((int)$old['line_id']!==$line || (int)$old['amount_minor']!==$amount) {
+                $priorAmounts = $allocations = [];
+                foreach ($old as $entry) {
+                    $priorAmounts[(int)$entry['line_id']] = (int)$entry['amount_minor'];
+                    $allocations[(int)$entry['line_id']] = (int)$entry['id'];
+                }
+                ksort($priorAmounts,SORT_NUMERIC);
+                if ($priorAmounts!==$amounts) {
                     throw new RuleViolation('核销请求号对应其他明细。',409);
                 }
-                return (int)$old['id'];
+                ksort($allocations,SORT_NUMERIC);
+                return $allocations;
             }
             $applied = (int)$this->one('SELECT COALESCE(SUM(amount_minor),0) AS n FROM procurement_allocations WHERE bank_id=?',[$bank])['n'];
-            $paid = (int)$this->one('SELECT COALESCE(SUM(amount_minor),0) AS n FROM procurement_allocations WHERE line_id=?',[$line])['n'];
-            $orderBalance = (int)$this->one('SELECT COALESCE(SUM(l.amount_minor),0) AS n FROM procurement_statement_lines l
-                JOIN procurement_receipts r ON r.id=l.receipt_id WHERE r.order_id=? AND (l.statement_id IS NOT NULL OR l.amount_minor<0)',[$item['order_id']])['n']
-                - (int)$this->one('SELECT COALESCE(SUM(a.amount_minor),0) AS n FROM procurement_allocations a
-                JOIN procurement_statement_lines l ON l.id=a.line_id JOIN procurement_receipts r ON r.id=l.receipt_id WHERE r.order_id=?',[$item['order_id']])['n'];
-            if ($amount>min((int)$payment['amount_minor']-$applied,(int)$item['amount_minor']-$paid,$orderBalance)) {
-                throw new RuleViolation('核销超过可用来款或订单应收余额。',409);
+            $remaining = (int)$payment['amount_minor']-$applied;
+            $allocations = [];
+            foreach ($amounts as $line=>$amount) {
+                $item = $this->one('SELECT l.amount_minor,r.order_id FROM procurement_statement_lines l
+                    JOIN procurement_receipts r ON r.id=l.receipt_id
+                    WHERE l.id=? AND l.company_id=? AND l.statement_id IS NOT NULL AND l.amount_minor>0',[$line,$company]);
+                if (!$item) {
+                    throw new RuleViolation('未找到该法人的到账流水或已关账应收行。',404);
+                }
+                $order = (int)$item['order_id'];
+                $paid = (int)$this->one('SELECT COALESCE(SUM(amount_minor),0) AS n FROM procurement_allocations WHERE line_id=?',[$line])['n'];
+                $orderBalance = (int)$this->one('SELECT COALESCE(SUM(l.amount_minor),0) AS n FROM procurement_statement_lines l
+                    JOIN procurement_receipts r ON r.id=l.receipt_id WHERE r.order_id=? AND (l.statement_id IS NOT NULL OR l.amount_minor<0)',[$order])['n']
+                    - (int)$this->one('SELECT COALESCE(SUM(a.amount_minor),0) AS n FROM procurement_allocations a
+                    JOIN procurement_statement_lines l ON l.id=a.line_id JOIN procurement_receipts r ON r.id=l.receipt_id WHERE r.order_id=?',[$order])['n'];
+                if ($amount>min($remaining,(int)$item['amount_minor']-$paid,$orderBalance)) {
+                    throw new RuleViolation('核销超过可用来款或订单应收余额。',409);
+                }
+                $id = $this->insert('INSERT INTO procurement_allocations (bank_id,line_id,request_key,amount_minor,allocated_by)
+                    VALUES (?,?,?,?,?)',[$bank,$line,$batch ? $key . $line : $key,$amount,$finance]);
+                $remaining -= $amount;
+                $allocations[$line] = $id;
+                $this->releaseProcurementCredit($company,$order,'allocation-'.$id,$amount);
+                $this->audit($finance,'procurement.payment.allocated',$id,['bank'=>$bank,'line'=>$line,'amount_minor'=>$amount]);
             }
-            $id = $this->insert('INSERT INTO procurement_allocations (bank_id,line_id,request_key,amount_minor,allocated_by)
-                VALUES (?,?,?,?,?)',[$bank,$line,$key,$amount,$finance]);
-            $this->releaseProcurementCredit($company,(int)$item['order_id'],'allocation-'.$id,$amount);
-            $this->audit($finance,'procurement.payment.allocated',$id,['bank'=>$bank,'line'=>$line,'amount_minor'=>$amount]);
-            return $id;
+            return $allocations;
         });
     }
 }

@@ -330,17 +330,30 @@ $closed = $app->closeProcurementPeriod($finance,$company,$month);
 same($closed,$app->closeProcurementPeriod($finance,$company,$month),'replayed close returns identical statement');
 $billLines = $app->procurementInvoiceLines($finance,$company);
 same(90000,array_sum(array_column($billLines,'amount_minor')),'signed receipts generate 900 yuan receivable');
-$csv = "bank_ref,value_date,amount_minor\nPAY-A,$month-01,60000\nPAY-B,$month-01,30000\n";
+$csv = "bank_ref,value_date,amount_minor\nPAY-A,$month-01,60000\nPAY-B,$month-01,31000\n";
 $banks = $app->importProcurementBankCsv($finance,$company,$csv);
 $apply = fn($ref,$i,$amount,$key) => $app->allocateProcurementPayment($finance,$company,$banks[$ref],(int)$billLines[$i]['id'],$amount,$key);
 $allocation = $apply('PAY-A',0,54000,'a1');
 same($allocation,$apply('PAY-A',0,54000,'a1'),'same application yields same allocation');
 $apply('PAY-A',1,6000,'a2');
 denied(fn() => $apply('PAY-A',1,1,'a3'),'payment exhaustion enforced');
-$apply('PAY-B',1,26400,'b1');
-$apply('PAY-B',2,3600,'b2');
+$secondLine = (int)$billLines[1]['id'];
+$thirdLine = (int)$billLines[2]['id'];
+$batch = fn(array $amounts) => $app->allocateProcurementBatch($finance,$company,$banks['PAY-B'],$amounts,'b1');
+denied(fn() => $batch([$secondLine=>26400,$thirdLine=>3601]),'a bad second line rolls back the valid first line');
+same(31000,(int)$app->procurementBankBalances($finance,$company)[1]['unapplied_minor'],'failed batch leaves bank balance intact');
+$receipts = $batch([$thirdLine=>3600,$secondLine=>26400]);
+same([$secondLine,$thirdLine],array_keys($receipts),'separate receipts link both original invoice lines');
+same($receipts,$batch([$secondLine=>26400,$thirdLine=>3600]),'same batch in different order replays the original receipts');
+denied(fn() => $batch([$secondLine=>26400]),'same batch key cannot change membership');
+same(1000,(int)$app->procurementBankBalances($finance,$company)[1]['unapplied_minor'],'unallocated amount stays with original bank receipt');
+$bankAllocations = array_column($app->procurementBankAllocations($finance,$company),null,'id');
+foreach ($receipts as $line=>$receipt) {
+    same([$line,$closed],[(int)$bankAllocations[$receipt]['line_id'],(int)$bankAllocations[$receipt]['statement_id']],
+        'receipt points to its original invoice line and closed statement');
+}
 $ledger = fn() => $app->rows('SELECT id,amount_minor FROM procurement_credit_entries WHERE order_id=? ORDER BY id',[$pOrder]);
-same(0,array_sum(array_column($ledger(),'amount_minor')),'600 yuan plus 300 yuan completely restores order credit');
+same(0,array_sum(array_column($ledger(),'amount_minor')),'600 yuan plus 300 yuan allocated completely restores order credit');
 same([],$app->procurementAging($finance,$company),'fully paid order clears overdue receivables');
 $snapshot = [$ledger(),$app->procurementInvoiceLines($finance,$company),$app->procurementBankBalances($finance,$company)];
 same($banks,$app->importProcurementBankCsv($finance,$company,$csv),'same bank CSV returns original entries');

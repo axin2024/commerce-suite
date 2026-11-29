@@ -219,6 +219,15 @@ th { background: #eef1e8; color: var(--ink); }
 .page-procurement form { margin-block: .7rem 1rem; }
 .page-procurement textarea { font: inherit; padding: .6rem; border: 1px solid #b8c4b6; border-radius: .5rem; }
 .page-procurement :where(input, textarea, select):focus-visible { outline: 3px solid #ab672d; outline-offset: 2px; }
+.procurement-allocation { border-top: 1px solid #d6ded2; padding: .8rem 0; }
+.procurement-invoice-scroll { max-inline-size: 100%; overflow-x: auto; }
+.procurement-allocation > summary { cursor: pointer; font-weight: 650; }
+.procurement-allocation-amounts { display: flex; gap: .75rem 1.5rem; flex-wrap: wrap; }
+.procurement-allocation-amounts dd { margin: .25rem 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.procurement-allocation fieldset { min-inline-size: 0; }
+.procurement-allocation-line { display: grid; gap: .4rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); align-items: center; margin-block: .65rem; }
+.procurement-allocation-line input[type="number"] { max-inline-size: 100%; }
+[id^="proc-receivable-"]:target { outline: 3px solid #ab672d; outline-offset: -3px; }
 .bid-compare { margin-block: .9rem; }
 .bid-compare caption { text-align: left; font-weight: 700; padding-bottom: .45rem; }
 .bid-compare small { display: block; font-weight: 400; }

@@ -189,3 +189,4 @@ try {
 </section>
 <?php endforeach; endif; ?>
 <script src="/procurement-approval.js" defer></script>
+<?php if ($role==='finance'): ?><script src="/procurement-allocation.js" defer></script><?php endif; ?>
