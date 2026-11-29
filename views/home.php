@@ -133,7 +133,8 @@ $demoPhotos = demoEnabled() ? [
                 <?php foreach ($preorders[$p['id']] ?? [] as $batch): ?>
                     <div class="inventory">
                         <strong>预售 <?= e($batch['code']) ?></strong>
-                        <p class="muted">预计 <?= e($batch['expected_on']) ?> 到货 · 剩余 <?= e($batch['available']) ?> 件</p>
+                        <p class="muted">预计 <?= e($batch['expected_on']) ?> 到货</p>
+                        <?php $preorderStock = '待到货 · 预售剩余 ' . $batch['available'] . ' 件'; require __DIR__ . '/preorder_terms.php'; ?>
                         <?php if ($batch['pickup_name'] && $channelFilter !== 'web'): ?>
                             <p class="muted">可在<?= e($batch['pickup_name']) ?>自提</p>
                         <?php endif; ?>

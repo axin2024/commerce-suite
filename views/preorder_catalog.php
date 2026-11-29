@@ -4,11 +4,12 @@
         <div class="record">
             <div>
                 <strong><?= e($batch['code']) ?> · <?= e($batch['warehouse_name']) ?></strong>
-                <p class="muted"><?= match (true) {
+                <?php $preorderStock = match (true) {
                     $batch['state'] === 'received' => '已入库',
                     $batch['state'] === 'closed' || (bool) $batch['ended'] => '已截单',
                     default => '接单中',
-                } ?> · 预计 <?= e($batch['expected_on']) ?> 到货</p>
+                }; require __DIR__ . '/preorder_terms.php'; ?>
+                <p class="muted">预计 <?= e($batch['expected_on']) ?> 到货</p>
                 <p class="muted">截单 <?= e($batch['closes_at']) ?> UTC</p>
                 <p class="muted">额度 <?= e($batch['quota']) ?> · 待付款 <?= e($batch['held']) ?> · 已售 <?= e($batch['sold']) ?></p>
                 <?php if ($batch['state'] === 'received'): ?>

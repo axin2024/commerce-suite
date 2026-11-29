@@ -72,6 +72,9 @@ main { min-height: 70vh; padding-block: 1.5rem 2.5rem; }
 .product-price span, .sku, .muted, .footer { color: var(--muted); font-size: .88rem; }
 .sku { font-family: ui-monospace, monospace; margin-left: .3rem; }
 .record, .suborder, .inventory { border-top: 1px solid var(--line); padding-block: .8rem; }
+.preorder-terms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem .65rem; margin-block: .65rem; }
+.preorder-terms dt { font-size: .85rem; color: var(--muted); }
+.preorder-terms dd { margin: 0; overflow-wrap: anywhere; }
 .record > *, .suborder > * { max-width: 100%; }
 .record p { margin: .15rem 0 0; }
 .return-timeline { margin: .5rem 0; padding-inline-start: 1.35rem; }

@@ -60,6 +60,41 @@ def verify_catalog_variants(catalog, red_id, blue_id, red_sku, blue_sku, evidenc
     print("FR-02 browser: the selected variant updates current price, available stock and the cart on desktop and phone.")
 
 
+def verify_preorder_terms(catalog, order_id, phase, evidence):
+    from pathlib import Path
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel=os.getenv("COMMERCE_BROWSER_CHANNEL", "chrome"))
+        for width in (1440, 390):
+            page = browser.new_page(viewport={"width": width, "height": 850})
+            try:
+                if phase == "catalog":
+                    page.goto(BASE + catalog)
+                    terms = page.locator(".product .preorder-terms")
+                    stock = "待到货 · 预售剩余 2 件"
+                    expect(page.locator(".product-price")).to_contain_text("可售 0")
+                else:
+                    page.goto(BASE + "/?page=account")
+                    login = page.locator("form").filter(has=page.get_by_role("button", name="登录", exact=True))
+                    login.get_by_label("邮箱").fill("buyer@example.test")
+                    login.get_by_label("密码").fill("CommerceDemo-2026")
+                    login.get_by_role("button", name="登录", exact=True).press("Enter")
+                    page.wait_for_url(BASE + "/?page=home")
+                    page.goto(BASE + "/?page=orders")
+                    order = page.locator(".order").filter(has=page.get_by_role("heading", name=re.compile(rf"^订单 #{order_id}\b")))
+                    expect(order.locator(".amount")).to_have_text("¥23.00")
+                    terms = order.locator(".preorder-terms")
+                    stock = "已到货" if phase == "received" else "已预订 · 等待到货"
+                expect(terms.locator("dt")).to_have_text(["定金", "尾款", "付款方式", "库存"])
+                expect(terms.locator("dd")).to_have_text(["无需支付", "无分期尾款", "下单后一次付清", stock])
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                terms.screenshot(path=Path(evidence) / f"preorder-{phase}-{width}.png")
+            finally:
+                page.close()
+        browser.close()
+
+
 def verify_supplier_price_book(company, product, quote_date, future_from, future_until, evidence):
     from pathlib import Path
     from playwright.sync_api import expect, sync_playwright
@@ -642,16 +677,25 @@ owner.submit("/?page=merchant", "preorder_create", product=pre_product, warehous
              quota=2, cutoff=cutoff, expected=expected)
 on_sale = buyer.load(listing)
 assert "预售 SPRING" in on_sale and f"预计 {expected} 到货" in on_sale
+assert "待到货 · 预售剩余 2 件" in on_sale and "可售 0" in on_sale
 batch = extract(on_sale, "preorder_batch")
 assert "可在商品验收自提点自提" in on_sale
+preorder_evidence = os.getenv("COMMERCE_PREORDER_BROWSER_EVIDENCE")
+if preorder_evidence:
+    verify_preorder_terms(listing, None, "catalog", preorder_evidence)
 if not SHIPPING_SECRET:
     buyer.submit("/?page=cart", "cart", product=variant_product, remove=1)
 put_in_cart = buyer.submit(listing, "cart", product=pre_product, preorder_batch=batch, quantity=1)
-assert "预售 SPRING" in put_in_cart
+assert "预售 SPRING" in put_in_cart and "待到货 · 预售剩余 2 件" in put_in_cart
 pre_quote = buyer.submit("/?page=cart", "quote", channel="store", **pickup_choices(put_in_cart))
-assert "预售 SPRING" in pre_quote and "¥23.00" in pre_quote
+assert all(text in pre_quote for text in ("预售 SPRING", "¥23.00", "定金", "尾款", "待到货 · 本单申请 1 件"))
 created = buyer.submit("/?page=cart", "place", token=extract(pre_quote, "token"))
-buyer.submit("/?page=orders", "pay", order=extract(created, "order"), amount=2300)
+pre_order = extract(created, "order")
+assert "已预占 · 等待付款与到货" in created
+paid_preorder = buyer.submit("/?page=orders", "pay", order=pre_order, amount=2300)
+assert "已预订 · 等待到货" in paid_preorder
+if preorder_evidence:
+    verify_preorder_terms(listing, pre_order, "waiting", preorder_evidence)
 awaiting = owner.load("/?page=merchant")
 assert "等待预售到货" in awaiting and not forms(awaiting, "pickup_prepare")
 closed = owner.submit("/?page=merchant", "preorder_close", batch=batch)
@@ -666,6 +710,8 @@ owner.submit("/?page=merchant", "pickup_prepare", merchant_order=pre_child, pick
 ready = buyer.submit("/?page=orders", "pickup_issue", merchant_order=pre_child)
 pickup_code = re.search(r"提货码 <code>([A-F0-9]{16})</code>", ready)[1]
 assert "预售 SPRING" in ready and "已到货" in ready
+if preorder_evidence:
+    verify_preorder_terms(listing, pre_order, "received", preorder_evidence)
 assert "已完成提货核销" in owner.submit("/?page=merchant", "pickup_redeem", merchant_order=pre_child,
                                    pickup_location=pre_location, code=pickup_code)
 print("Preorder web flow passed: publish, cart, payment, cutoff, warehouse receipt, and store pickup.")

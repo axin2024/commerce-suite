@@ -24,6 +24,11 @@
                             <?= e(trim((string) $line['color'] . ' ' . (string) $line['size'])) ?> · <?= cash($line['price']) ?></div>
                         <?php if (!empty($line['preorder_code'])): ?>
                             <div class="muted">预售 <?= e($line['preorder_code']) ?> · 预计 <?= e($line['expected_on']) ?> 到货</div>
+                            <?php $preorderStock = match ($line['preorder_state']) {
+                                'received' => '批次已入库，请按现货重新选购',
+                                'closed' => '已截单',
+                                default => '待到货 · 预售剩余 ' . max(0, $line['available']) . ' 件',
+                            }; require __DIR__ . '/preorder_terms.php'; ?>
                         <?php endif; ?>
                         <?php if (!$line['on_sale'] || $line['available'] < $line['quantity']): ?>
                             <div class="muted"><?= $line['on_sale'] ? (!empty($line['preorder_code']) ? '预售剩余额度不足' : '可用库存不足') : '暂停销售' ?></div>
@@ -201,8 +206,11 @@
                 <?php endif; ?>
                 <?php foreach ($quote['items'] as $item): ?>
                     <?php if (isset($item['preorder'])): ?>
-                        <p class="muted"><?= e($item['name']) ?> · 预售 <?= e($item['preorder']['code']) ?>
-                            · 预计 <?= e($item['preorder']['expected_on']) ?> 到货</p>
+                        <section class="inventory" aria-label="预售 <?= e($item['preorder']['code']) ?> 核对">
+                            <strong><?= e($item['name']) ?> · 预售 <?= e($item['preorder']['code']) ?></strong>
+                            <p class="muted">预计 <?= e($item['preorder']['expected_on']) ?> 到货 · 完成下单后预占额度</p>
+                            <?php $preorderStock = '待到货 · 本单申请 ' . $item['quantity'] . ' 件'; require __DIR__ . '/preorder_terms.php'; ?>
+                        </section>
                     <?php endif; ?>
                 <?php endforeach; ?>
                 <?php form('place'); echo field('token', $quote['token']); ?>

@@ -122,7 +122,7 @@ foreach ($orders as $order) {
                         <?php endif; ?>
                     <?php endif; ?>
                 <?php endif; ?>
-                <?php foreach ($app->rows('SELECT i.*,r.color,r.size,b.code AS preorder_code,b.expected_on,b.received_at,
+                <?php foreach ($app->rows('SELECT i.*,r.color,r.size,b.code AS preorder_code,b.expected_on,b.received_at,op.state AS preorder_allocation,
                     (SELECT COALESCE(SUM(' . Commerce::OPEN_RETURN_QUANTITY . '),0) FROM refunds r WHERE r.item_id=i.id) AS pending_qty
                     FROM order_items i LEFT JOIN product_releases r ON r.id=i.product_release_id
                     LEFT JOIN order_preorders op ON op.order_item_id=i.id LEFT JOIN preorder_batches b ON b.id=op.batch_id
@@ -134,6 +134,12 @@ foreach ($orders as $order) {
                             <?php if ($item['preorder_code']): ?>
                                 <div class="muted">预售 <?= e($item['preorder_code']) ?> ·
                                     <?= $item['received_at'] ? '已到货' : '预计 ' . e($item['expected_on']) . ' 到货' ?></div>
+                                <?php $preorderStock = match (true) {
+                                    $item['preorder_allocation'] === 'released' => '已释放预占',
+                                    $item['received_at'] !== null => '已到货',
+                                    $item['preorder_allocation'] === 'held' => '已预占 · 等待付款与到货',
+                                    default => '已预订 · 等待到货',
+                                }; require __DIR__ . '/preorder_terms.php'; ?>
                             <?php endif; ?>
                             <div class="muted">实付 <?= cash($item['quantity'] * $item['unit_price'] - $item['discount']) ?> · 已退 <?= e($item['refunded_quantity']) ?></div></div>
                         <?php if ($merchantOrder['status'] === 'fulfilled' && $remaining > 0): ?>
