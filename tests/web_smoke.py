@@ -84,25 +84,35 @@ part_b = extract(buyer.load(catalog_b), "product")
 company_id = extract(company_form, "company")
 store_id = extract(forms(store_page, "procurement_grant")[-1], "store")
 supplier_id = re.search(r'<option value="(\d+)">北仓选物（未签约）', store_page)[1]
+second_supplier = re.search(r'<option value="(\d+)">池畔工房（未签约）', store_page)[1]
 authorized = buyer.submit(procurement, "procurement_supplier", company=company_id, shop=supplier_id, enabled=1)
 assert "北仓选物（已签约）" in authorized
+assert "池畔工房（已签约）" in buyer.submit(procurement, "procurement_supplier", company=company_id, shop=second_supplier, enabled=1)
 pricing_fields = {"company": company_id, "product": part_a, "revision": 0, "from": "2020-01-01", "until": "2099-12-31"}
 conflict = north.submit(procurement, "procurement_pricing", **pricing_fields, tiers="1,100,0,1000\n100,200,0,900")
 assert "1–100 与 100–200" in conflict
 published = north.submit(procurement, "procurement_pricing", **pricing_fields, tiers="1,99,0,1000\n100,200,0,900")
 assert "企业协议价已发布" in published
+assert "企业协议价已发布" in pond.submit(procurement, "procurement_pricing", **{**pricing_fields, "product": part_b},
+                                      tiers="1,99,0,1000\n100,200,0,900")
 priced = buyer.load(f"{procurement}&store={store_id}&product={part_a}&quantity=100&date=2027-01-01")
 assert "协议版 1 · 数量 100 · 单价 ¥9.00 · 总价 ¥900.00" in priced
 store_url = f"{procurement}&store={store_id}"
 closes = (datetime.now(timezone.utc) + timedelta(seconds=20)).replace(microsecond=0)
 tender_page = buyer.submit(store_url, "procurement_tender", store=store_id, subject="联合采购",
-                           deadline=closes.strftime("%Y-%m-%dT%H:%M:%S"), lines="一批,60\n二批,40", **{"shops[]": supplier_id})
+                           deadline=closes.strftime("%Y-%m-%dT%H:%M:%S"), lines="一批,60\n二批,40",
+                           **{"shops[]": [supplier_id, second_supplier]})
 assert "已发送" in tender_page and "密封中" in tender_page
 invite, = forms(north.load(procurement), "procurement_bid")
 assert "一批" in invite and "二批" in invite
 submitted = north.submit(procurement, "procurement_bid", rfq=extract(invite, "rfq"), revision=0, freight=0,
                          **{"products[1]": part_a, "products[2]": part_a})
 assert "已记录" in submitted and "本店当前报价版 1" in submitted
+awarded_bid = int(re.search(r"报价 #(\d+) 已记录", submitted)[1])
+pond_invite, = forms(pond.load(procurement), "procurement_bid")
+submitted_pond = pond.submit(procurement, "procurement_bid", rfq=extract(pond_invite, "rfq"), revision=0, freight=600,
+                             **{"products[1]": part_b, "products[2]": part_b})
+other_bid = int(re.search(r"报价 #(\d+) 已记录", submitted_pond)[1])
 assert "查看报价明细" not in buyer.load(store_url)
 assert "法人授信额度已保存" in finance.submit(procurement, "procurement_limit", company=company_id, credit=100000)
 assert "月度预算已保存" in buyer.submit(store_url, "procurement_budget", store=store_id,
@@ -132,6 +142,7 @@ second_device = Session()
 second_device.login("buyer")
 device_cart = second_device.load("/?page=cart")
 assert "山形帆布托特包" in device_cart and "湖蓝陶瓷早餐杯" in device_cart
+assert device_cart.count('class="panel cart-shop"') == 2
 second_device.submit("/?page=cart", "cart", product=part_a, quantity=1,
                      revision=extract(device_cart, "revision"))
 partial = buyer.submit("/?page=cart", "quote", channel="store", **pickup_choices(buyer.load("/?page=cart")))
@@ -144,6 +155,7 @@ assert "表单已失效" in bad
 quote = buyer.submit("/?page=cart", "quote", channel="store", coupon=coupon,
                      **pickup_choices(buyer.load("/?page=cart")))
 assert "¥180.00" in quote
+assert "按店铺拆分" in quote and quote.count('class="shop-cost"') == 2
 order = buyer.submit("/?page=cart", "place", token=extract(quote, "token"))
 order_id = extract(order, "order")
 assert "购物车为空" in second_device.load("/?page=cart")
@@ -734,8 +746,10 @@ print("Promotion strategy web flow passed: publishing, scoped checkout, pinned c
 
 time.sleep(max(0, closes.timestamp() - time.time() + 1))
 opened = buyer.load(store_url)
-award_form, = forms(opened, "procurement_award")
-assert "¥900.00" in opened and "已开标" in opened
+award_forms = forms(opened, "procurement_award")
+assert [int(extract(form, "bid")) for form in award_forms] == [awarded_bid, other_bid]
+award_form = award_forms[0]
+assert "¥900.00" in opened and "¥906.00" in opened and "已开标" in opened
 api_payload = {"rfq_id": int(extract(award_form, "rfq")), "bid_revision": int(extract(award_form, "bid")),
                "ship_to": int(store_id), "accepted_lines": [{"line": 1, "qty": 60}, {"line": 2, "qty": 40}]}
 award_key = uuid4().hex
@@ -798,7 +812,15 @@ receiver_email = f"warehouse-{uuid4().hex[:12]}@example.test"
 receiving_user.submit("/?page=account","register",email=receiver_email,password="WarehouseFixture-2026")
 buyer.submit(store_url,"procurement_grant",store=store_id,email=receiver_email,duty="receiver")
 bookmark = f"{store_url}&order={result['order_id']}"
-assert "登记到货" in receiving_user.load(bookmark) and "发起询价" not in receiving_user.load(bookmark)
+receipt_page = receiving_user.load(bookmark)
+assert "登记到货" in receipt_page and "发起询价" not in receipt_page
+assert f"获选报价 #{awarded_bid} · 版本 1" in receipt_page and f"回执 #{receipt_id} · 采购行 1" in receipt_page
+assert f"报价 #{other_bid} ·" not in receipt_page
+if os.environ.get("COMMERCE_TEST_BROWSER"):
+    fixture = {"store_url": store_url, "rfq": api_payload["rfq_id"], "awarded_bid": awarded_bid, "other_bid": other_bid,
+               "order_url": bookmark, "receiver_email": receiver_email, "award": result["award_id"],
+               "order": result["order_id"], "receipt": receipt_id}
+    subprocess.run(["node", os.environ["COMMERCE_TEST_BROWSER"], BASE, json.dumps(fixture)], check=True)
 buyer.submit(store_url,"procurement_revoke",store=store_id,email=receiver_email)
 try:
     receiving_user.load(bookmark)

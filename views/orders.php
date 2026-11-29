@@ -18,6 +18,7 @@ $refunds = $app->rows('SELECT r.*,i.name FROM refunds r JOIN order_items i ON i.
         </div>
         <p class="muted"><?= $order['channel'] === 'web' ? '配送 · ' . e($order['destination']) : '门店自提' ?>
             · <?= e($order['created_at']) ?> UTC</p>
+        <?php if ($order['channel'] === 'web'): ?><p class="muted">配送运费 <?= cash($order['shipping']) ?></p><?php endif; ?>
         <?php if ($order['promotion_name']): ?>
             <p class="muted"><?= e($order['promotion_name']) ?> · 优惠 <?= cash($order['discount']) ?></p>
         <?php endif; ?>
@@ -57,6 +58,7 @@ $refunds = $app->rows('SELECT r.*,i.name FROM refunds r JOIN order_items i ON i.
                     <strong><?= cash($merchantOrder['total']) ?></strong></div>
                 <?php if ($merchantOrder['tracking']): ?><p class="muted">履约单号 <?= e($merchantOrder['tracking']) ?></p><?php endif; ?>
                 <?php if ($order['channel'] === 'web'):
+                    ?><p class="muted">子订单 #<?= e($merchantOrder['id']) ?> · 含运费 <?= cash($merchantOrder['shipping']) ?></p><?php
                     $parcels = $app->shipments((int) $merchantOrder['id']);
                     require __DIR__ . '/shipment_list.php';
                 endif; ?>

@@ -1,5 +1,6 @@
 <?php foreach ($app->procurementStoreAwards($id,(int)$store['id'],$orderFilter ?: null) as $award): ?>
 <section><h4>授标 #<?= e($award['id']) ?> · <?= e($award['subject']) ?></h4>
+<p><?= e($award['supplier']) ?> · 获选报价 #<?= e($award['bid_id']) ?> · 版本 <?= e($award['bid_revision']) ?></p>
 <p><?= e(['pending'=>'待总部审批','approved'=>'已批准','rejected'=>'已驳回','ordered'=>'已下单'][$award['status']]) ?>
 · 金额 <?= cash($award['total_minor']) ?> · 成本中心可用预算 <?= cash($award['remaining_minor']) ?>
 <?php if ((int)$store['manager_id']===$id): ?> · 法人可用授信 <?= cash($award['credit_available_minor']) ?><?php endif; ?>
@@ -20,7 +21,7 @@ form('procurement_receive'); echo field('order',$award['order_id']),field('store
 <label>本批实收 <input name="accepted" type="number" min="0" required></label>
 <label>本批破损 <input name="damaged" type="number" min="0" required value="0"></label><button>登记到货</button></form>
 <?php endif; foreach ($app->procurementReceipts($id,(int)$award['order_id']) as $r): ?>
-<p>回执 #<?= e($r['id']) ?> · 采购行 <?= e($r['line_no']) ?> · 送货单 <?= e($r['delivery_ref']) ?> · 实收 <?= e($r['accepted_qty']) ?> ·
+<p id="receipt-<?= e($r['id']) ?>">回执 #<?= e($r['id']) ?> · 采购行 <?= e($r['line_no']) ?> · 送货单 <?= e($r['delivery_ref']) ?> · 实收 <?= e($r['accepted_qty']) ?> ·
 破损 <?= e($r['damaged_qty']) ?> · 签收后待补 <?= e($r['open_qty']) ?> · 货值 <?= cash($r['amount_minor']) ?></p>
 <a href="/?page=procurement&amp;download=receipt&amp;document=<?= e($r['id']) ?>">下载收货单</a>
 <?php if ($canReceive && $r['accepted_qty']): form('procurement_return'); echo field('store',$store['id']),field('receipt',$r['id']); ?>

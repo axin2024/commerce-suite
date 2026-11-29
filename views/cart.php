@@ -1,11 +1,23 @@
 <div class="heading"><h1>购物车</h1><a href="/">继续选购</a></div>
 <?php if (!$cartLines): ?>
     <p class="panel">购物车为空。</p>
-<?php else: ?>
-    <div class="two">
-        <section class="panel">
+<?php else:
+    $linesByShop = [];
+    foreach ($cartLines as $line) {
+        $linesByShop[$line['shop_id']][] = $line;
+    }
+    $selected = array_filter($cartLines, static fn(array $line): bool => (bool) ($line['selected'] ?? true));
+    $selectedUnits = array_sum(array_column($selected, 'quantity'));
+    $selectedSubtotal = array_sum(array_map(static fn(array $line): int => $line['price'] * $line['quantity'], $selected));
+    ?>
+    <div class="cart-layout">
+        <div>
             <h2>购物车商品</h2>
-            <?php foreach ($cartLines as $line): ?>
+            <p class="muted">已选 <?= e($selectedUnits) ?> 件 · <?= count($linesByShop) ?> 家店铺 · 商品标价小计 <?= cash($selectedSubtotal) ?></p>
+            <?php foreach ($linesByShop as $shopId => $shopLines): ?>
+            <section class="panel cart-shop" aria-labelledby="shop-<?= e($shopId) ?>">
+                <h3 id="shop-<?= e($shopId) ?>"><?= e($shopLines[0]['shop_name']) ?></h3>
+                <?php foreach ($shopLines as $line): ?>
                 <div class="record">
                     <div><strong><?= e($line['name']) ?></strong>
                         <div class="muted"><?= e($line['shop_name']) ?> · <?= e($line['sku']) ?>
@@ -29,10 +41,12 @@
                     </div>
                     </form>
                 </div>
+                <?php endforeach; ?>
+            </section>
             <?php endforeach; ?>
-        </section>
-        <section class="panel">
-            <h2>结算</h2>
+        </div>
+        <section class="panel checkout-panel" id="checkout" aria-labelledby="checkout-title">
+            <h2 id="checkout-title">结算</h2>
             <?php if ($role === 'guest'): ?>
                 <p>登录后，购物车会合并到买家账号。账号中已有的商品保留原数量和勾选状态。</p>
                 <a class="button" href="/?page=account">登录或注册买家账号</a>
@@ -42,7 +56,6 @@
             if (($savedQuote['channel'] ?? null) === 'store' && !isset($savedQuote['pickup_locations'])) {
                 $savedQuote = null;
             }
-            $selected = array_filter($cartLines, static fn(array $line): bool => (bool) $line['selected']);
             $revisions = array_column($selected, 'revision', 'product_id');
             $quote = empty($savedQuote['requires_refresh']) && ($savedQuote['cart_revisions'] ?? null) === $revisions ? $savedQuote : null;
             $coupons = array_filter($app->buyerCoupons((int) $user['id']), static fn(array $coupon): bool => $coupon['status'] === 'available');
@@ -51,8 +64,11 @@
             foreach ($app->checkoutPickupLocations((int) $user['id']) as $location) {
                 $pickupOptions[$location['shop_id']][] = $location;
             }
-            form('quote');
             ?>
+            <?php if ($savedQuote && !$quote): ?>
+                <p class="flash" role="status">购物车或计价条件已变更。原应付 <?= cash($savedQuote['total']) ?> 已失效，请重新计算并核对报价。</p>
+            <?php endif; ?>
+            <?php form('quote'); ?>
             <label>履约方式<select name="channel">
                 <option value="web">快递配送</option>
                 <option value="store"<?= ($savedQuote['channel'] ?? '') === 'store' ? ' selected' : '' ?>>门店自提</option>
@@ -87,6 +103,7 @@
             <?php endif; ?>
             <button class="secondary">计算费用</button></form>
             <?php if ($quote): ?>
+                <h3>确认订单金额</h3>
                 <?php if (isset($quote['previous'])): ?>
                     <?php
                     $previous = $quote['previous'];
@@ -99,7 +116,7 @@
                         return implode(' / ', $labels);
                     };
                     ?>
-                    <table>
+                    <div class="table-wrap" tabindex="0" role="region" aria-label="报价变更"><table>
                         <caption>报价变更</caption>
                         <thead><tr><th scope="col">项目</th><th scope="col">原报价</th><th scope="col">新报价</th></tr></thead>
                         <tbody>
@@ -124,7 +141,19 @@
                                 <?php endif; ?>
                             <?php endforeach; ?>
                         </tbody>
-                    </table>
+                    </table></div>
+                <?php endif; ?>
+                <?php if (!empty($quote['shops'])): ?>
+                    <div class="shop-costs">
+                        <h3>按店铺拆分</h3>
+                        <?php foreach ($quote['shops'] as $shopId => $shopQuote): ?>
+                            <div class="shop-cost">
+                                <strong><?= e($linesByShop[$shopId][0]['shop_name'] ?? "店铺 #$shopId") ?></strong>
+                                <span><?= cash($shopQuote['total']) ?></span>
+                                <small>含运费 <?= cash($shopQuote['shipping']) ?></small>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
                 <?php endif; ?>
                 <dl class="totals">
                     <dt>商品标价小计</dt><dd><?= cash($quote['subtotal'] + ($quote['member_savings'] ?? 0)) ?></dd>
@@ -135,7 +164,7 @@
                     <?php if (isset($quote['shops']) && $quote['channel'] === 'web'): ?>
                         <dt>发货仓数</dt><dd><?= e(array_sum(array_map(static fn(array $shop): int => count($shop['warehouses'] ?? []), $quote['shops']))) ?></dd>
                     <?php endif; ?>
-                    <dt>应付金额</dt><dd><strong><?= cash($quote['total']) ?></strong></dd>
+                    <dt class="checkout-total">应付金额</dt><dd class="checkout-total"><strong><?= cash($quote['total']) ?></strong></dd>
                 </dl>
                 <?php if (!empty($quote['loyalty']['earned'])): ?><p class="muted">支付后预计赠 <?= e($quote['loyalty']['earned']) ?> 积分。</p><?php endif; ?>
                 <?php if ($quote['channel'] === 'store'): ?>
@@ -156,5 +185,9 @@
             <?php endif; ?>
             <?php endif; ?>
         </section>
+    </div>
+    <div class="cart-dock">
+        <span>已选 <?= e($selectedUnits) ?> 件<?php if (!empty($quote)): ?> · <strong><?= cash($quote['total']) ?></strong><?php endif; ?></span>
+        <a class="button" href="#checkout">查看结算</a>
     </div>
 <?php endif; ?>

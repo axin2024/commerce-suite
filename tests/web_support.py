@@ -24,7 +24,7 @@ class Session:
     def submit(self, page, action, csrf=None, **fields):
         if csrf is None:
             csrf = extract(self.load(page), "csrf")
-        values = urllib.parse.urlencode({"csrf": csrf, "action": action, **fields})
+        values = urllib.parse.urlencode({"csrf": csrf, "action": action, **fields}, doseq=True)
         with self.client.open(BASE + "/", values.encode("utf-8"), timeout=8) as response:
             return response.read().decode("utf-8")
 

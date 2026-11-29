@@ -17,9 +17,11 @@ trait ProcurementApprovals
         if (!$this->procurementStores($actor,$store)) {
             return [];
         }
-        $sql = 'SELECT a.*,o.id AS order_id,q.subject,b.limit_minor-b.used_minor AS remaining_minor,
+        $sql = 'SELECT a.*,o.id AS order_id,q.subject,offer.revision AS bid_revision,sh.name AS supplier,
+            b.limit_minor-b.used_minor AS remaining_minor,
             c.credit_limit_minor-COALESCE((SELECT SUM(ce.amount_minor) FROM procurement_credit_entries ce WHERE ce.company_id=c.id),0) AS credit_available_minor
             FROM procurement_awards a JOIN procurement_rfqs q ON q.id=a.rfq_id JOIN procurement_budgets b ON b.id=a.budget_id
+            JOIN procurement_bids offer ON offer.id=a.bid_id JOIN shops sh ON sh.id=offer.shop_id
             JOIN procurement_companies c ON c.id=a.company_id
             LEFT JOIN procurement_orders o ON o.award_id=a.id WHERE a.ship_to=?';
         $params = [$store];

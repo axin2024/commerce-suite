@@ -9,11 +9,27 @@ foreach ($app->catalogPreorders(array_column($products, 'id'), $channelFilter) a
 }
 $offers = $app->promotionOffers();
 $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']), 'status', 'id') : [];
+$demoPhotos = demoEnabled() ? [
+    '北仓选物' => [
+        'NORTH-01' => ['north-01', '演示商品图：砖红帆布托特包'],
+        'NORTH-02' => ['north-02', '演示商品图：打开的烟灰色收纳盒'],
+    ],
+    '池畔工房' => [
+        'POND-01' => ['pond-01', '演示商品图：湖蓝色陶瓷杯'],
+        'POND-02' => ['pond-02', '演示商品图：自然原麻色餐垫'],
+    ],
+] : [];
 ?>
-<section class="hero">
-    <div>
-        <h1>全渠道商城</h1>
+<section class="hero" aria-labelledby="market-title">
+    <div class="hero-copy">
+        <h1 id="market-title">全渠道商城</h1>
         <p>选购不同店铺的商品，统一下单付款。支持配送到家和门店自提。</p>
+        <a class="button" href="#catalog">浏览商品</a>
+    </div>
+    <div class="hero-picture">
+        <img src="/images/marketplace-v3-640.webp"
+             srcset="/images/marketplace-v3-640.webp 640w, /images/marketplace-v3-1200.webp 1200w"
+             sizes="(max-width: 36rem) 100vw, 50vw" width="1200" height="800" alt="" fetchpriority="high">
     </div>
 </section>
 <?php if ($offers): ?>
@@ -36,9 +52,12 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
     <?php endforeach; ?>
 </section>
 <?php endif; ?>
-<section>
-    <div class="heading">
-        <h2>商品目录</h2>
+<section id="catalog" aria-labelledby="catalog-title">
+    <div class="catalog-toolbar">
+        <div>
+            <h2 id="catalog-title">商品目录</h2>
+            <p class="muted"><?= count($products) ?> 个可浏览的商品规格</p>
+        </div>
         <form class="search" method="get" action="/">
             <input aria-label="搜索商品名称、规格或 SKU" name="q" value="<?= e($search) ?>" maxlength="100" placeholder="商品名称、规格或 SKU">
             <select aria-label="商品分类" name="category">
@@ -52,17 +71,32 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
                 <option value="web"<?= $channelFilter === 'web' ? ' selected' : '' ?>>配送</option>
                 <option value="store"<?= $channelFilter === 'store' ? ' selected' : '' ?>>门店自提</option>
             </select>
-            <button class="secondary">搜索</button>
+            <button>搜索</button>
+            <?php if ($search !== '' || $categoryFilter !== null || $channelFilter !== ''): ?>
+                <a href="/#catalog">清除筛选</a>
+            <?php endif; ?>
         </form>
     </div>
-    <?php if (!$products): ?><p class="panel">当前没有符合条件的商品。</p><?php endif; ?>
+    <?php if (!$products): ?><p class="panel">当前没有符合条件的商品。请尝试其它名称、分类或销售渠道。</p><?php endif; ?>
     <div class="product-grid">
         <?php foreach ($products as $p): $available = (int) $p['stock'] - (int) $p['reserved']; ?>
             <article class="product">
-                <p class="muted"><?= e($p['shop_name']) ?> <span class="sku"><?= e($p['sku']) ?></span></p>
+                <?php $photo = $demoPhotos[$p['shop_name']][$p['sku']] ?? null; ?>
+                <?php if ($photo): ?>
+                    <img class="product-image" src="/images/<?= e($photo[0]) ?>-360.webp"
+                         srcset="/images/<?= e($photo[0]) ?>-360.webp 360w, /images/<?= e($photo[0]) ?>-720.webp 720w"
+                         sizes="(max-width: 36rem) 85vw, 320px"
+                         width="360" height="270" alt="<?= e($photo[1]) ?>" loading="lazy" decoding="async">
+                <?php else: ?>
+                    <div class="product-category"><?= e($p['category_name'] ?: '商品') ?></div>
+                <?php endif; ?>
+                <div class="product-meta"><span><?= e($p['shop_name']) ?></span><span class="sku"><?= e($p['sku']) ?></span></div>
                 <h3><?= e($p['name']) ?></h3>
-                <p class="muted"><?= e(implode(' · ', array_filter([$p['category_name'], $p['family_name'], $p['color'], $p['size']]))) ?></p>
-                <p class="muted"><?= e(implode('、', array_filter([$p['delivery'] ? '配送' : '', $p['pickup'] ? '门店自提' : '']))) ?></p>
+                <p class="muted"><?= e(implode(' · ', array_filter([$p['family_name'], $p['color'], $p['size']]))) ?></p>
+                <div class="fulfillment-tags">
+                    <?php if ($p['delivery']): ?><span>快递配送</span><?php endif; ?>
+                    <?php if ($p['pickup']): ?><span>门店自提</span><?php endif; ?>
+                </div>
                 <div class="product-price"><strong><?= cash($p['price']) ?></strong><span>可售 <?= $available ?></span></div>
                 <?php if ($role === 'buyer' && $user['member_level'] === 'plus' && $p['member_price'] !== null): ?>
                     <p>会员价 <strong><?= cash($p['member_price']) ?></strong></p>
@@ -71,7 +105,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
                     <?php form('cart'); echo field('product', $p['id']); ?>
                     <div class="inline">
                         <input type="number" name="quantity" min="1" max="<?= min(99, $available) ?>" value="<?= min($available, (int) ($cart[$p['id']] ?? 1)) ?>" aria-label="<?= e($p['name']) ?>的购买数量" required>
-                        <button>设置购物车数量</button>
+                        <button><?= isset($cart[$p['id']]) ? '更新购物车' : '加入购物车' ?></button>
                     </div>
                     </form>
                 <?php endif; ?>

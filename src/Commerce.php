@@ -405,7 +405,7 @@ final class Commerce
             return [];
         }
         $placeholders = implode(',', array_fill(0, count($cart), '?'));
-        $lines = $this->rows("SELECT p.id AS product_id,p.sku,p.name,p.price,p.stock-p.reserved AS available,
+        $lines = $this->rows("SELECT p.id AS product_id,p.sku,p.name,p.price,p.shop_id,p.stock-p.reserved AS available,
             r.color,r.size,s.name AS shop_name,(p.status='active' AND s.status='active') AS on_sale
             FROM products p JOIN shops s ON s.id=p.shop_id JOIN product_releases r ON r.id=p.release_id
             WHERE p.id IN ($placeholders) ORDER BY p.id", array_keys($cart));

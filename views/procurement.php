@@ -128,14 +128,49 @@ try {
     <?php foreach ($app->procurementStoreTenders($id,(int)$store['id']) as $tender): ?>
     <h4>#<?= e($tender['id']) ?> <?= e($tender['subject']) ?></h4>
     <p>截止 <?= e($tender['deadline']) ?> UTC · <?= $tender['closed'] ? '已开标' : '密封中' ?></p>
-    <?php if ($tender['closed']): foreach ($app->procurementBidComparison($id,(int)$tender['id']) as $bid): ?>
+    <?php if ($tender['closed']):
+        $bids = $app->procurementBidComparison($id, (int) $tender['id']);
+        $currentBids = array_filter($bids, static fn(array $bid): bool => (bool) $bid['eligible']);
+        $tenderId = (int) $tender['id'];
+        ?>
+    <?php if (!$currentBids): ?>
+        <p class="muted">暂无可授标报价。</p>
+    <?php else: ?>
+        <div class="table-wrap bid-compare" tabindex="0" role="region" aria-label="询价 <?= $tenderId ?> 报价对比">
+            <table>
+                <caption>询价 #<?= $tenderId ?> · 有效报价（按到店总额排序）</caption>
+                <thead><tr>
+                    <th scope="col">供应商</th><th scope="col">规格与含税单价</th><th scope="col">商品小计</th><th scope="col">到店运费</th>
+                    <th scope="col">到店总额</th><th scope="col">办理</th>
+                </tr></thead>
+                <tbody>
+                <?php foreach ($currentBids as $bid): ?>
+                    <tr>
+                        <th scope="row"><?= e($bid['supplier']) ?> <small>报价 #<?= e($bid['id']) ?></small></th>
+                        <td class="bid-specifications"><ul>
+                            <?php foreach ($bid['lines'] as $line): ?>
+                                <li><?= e($line['specification']) ?> · <?= cash($line['price_minor']) ?> / 件</li>
+                            <?php endforeach; ?>
+                        </ul></td>
+                        <td><?= cash($bid['total_minor'] - $bid['freight_minor']) ?></td>
+                        <td><?= cash($bid['freight_minor']) ?></td>
+                        <td><strong><?= cash($bid['total_minor']) ?></strong></td>
+                        <td><a href="#bid-<?= e($bid['id']) ?>">查看并授标</a></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+    <?php foreach ($bids as $bid): ?>
+    <div class="bid-record" id="bid-<?= e($bid['id']) ?>" tabindex="-1">
     <p><?= e($bid['supplier']) ?> · 报价 #<?= e($bid['id']) ?> · 版 <?= e($bid['revision']) ?> · 运费 <?= cash($bid['freight_minor']) ?>
     · 含运总额 <?= cash($bid['total_minor']) ?> · <?= $bid['eligible'] ? '可授标' : ($bid['late'] ? '迟到归档' : '历史版本') ?></p>
-    <details><summary>查看报价明细</summary><table><thead><tr>
+    <details><summary>查看报价明细</summary><div class="table-wrap" tabindex="0" role="region" aria-label="报价明细"><table><thead><tr>
     <th>需求规格</th><th>SKU</th><th>协议版</th><th>数量</th><th>含税单价</th></tr></thead><tbody>
     <?php foreach ($bid['lines'] as $line): ?><tr><td><?= e($line['specification']) ?></td><td><?= e($line['sku']) ?></td>
     <td><?= e($line['agreement_revision']) ?></td><td><?= e($line['quantity']) ?></td><td><?= cash($line['price_minor']) ?></td></tr>
-    <?php endforeach; ?></tbody></table></details>
+    <?php endforeach; ?></tbody></table></div></details>
     <?php if ($bid['eligible']):
         form('procurement_award'); echo field('rfq',$tender['id']),field('bid',$bid['id']),field('store',$store['id']),field('key',bin2hex(random_bytes(16))); ?>
     <label>收货门店 <select name="ship_to"><?php foreach ($app->procurementStores($id) as $destination):
@@ -145,6 +180,7 @@ try {
     <?php foreach ($bid['lines'] as $line): ?><label><?= e($line['specification']) ?> · 授标数量
         <input required name="qty[<?= e($line['line_no']) ?>]" type="number" min="0" max="<?= e($line['quantity']) ?>" value="<?= e($line['quantity']) ?>"></label>
     <?php endforeach; ?><button>提交授标</button></form><?php endif; ?>
+    </div>
     <?php endforeach; endif; endforeach; ?>
     <form method="get" action="/"><?= field('page','procurement'), field('store',$store['id']) ?>
     <label>查找协议商品 <input name="sku_search" value="<?= e($skuSearch) ?>"></label><button>查找</button></form>

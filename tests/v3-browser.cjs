@@ -1,0 +1,181 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { join } = require('node:path');
+const { chromium } = require(process.env.COMMERCE_TEST_PLAYWRIGHT || 'playwright');
+
+const origin = new URL(process.argv[2]);
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)) throw new Error('Use a local demo instance.');
+const evidence = process.env.COMMERCE_TEST_EVIDENCE;
+const shops = ['北仓选物', '池畔工房'];
+
+async function tabTo(page, target) {
+  for (let i = 0; i < 85; i++) {
+    if (await target.evaluate(node => document.activeElement === node)) return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`Keyboard could not reach ${await target.evaluate(node => node.outerHTML)}`);
+}
+
+async function press(page, target, key = 'Enter') {
+  await tabTo(page, target);
+  await page.keyboard.press(key);
+}
+
+async function type(page, target, value) {
+  await tabTo(page, target);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText(value);
+}
+
+async function screenshot(locator, name, width) {
+  if (evidence) await locator.screenshot({path: join(evidence, `${name}-${width}.png`)});
+}
+
+async function fit(page) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function signIn(page, email, password, register = false) {
+  page.setDefaultTimeout(9000);
+  await page.goto(new URL('/?page=account', origin).href);
+  const form = page.getByRole('heading', {name: register ? '注册' : '登录', exact: true}).locator('..');
+  await type(page, form.getByLabel('邮箱'), email);
+  await type(page, form.getByLabel('密码'), password);
+  await Promise.all([page.waitForNavigation(), press(page, form.getByRole('button', {name: register ? '创建账号' : '登录', exact: true}))]);
+  await page.goto(new URL('/?page=account', origin).href);
+  await page.getByRole('heading', {name: email, exact: true}).waitFor();
+}
+
+async function checkout(page, width) {
+  await signIn(page, `checkout-${randomUUID()}@example.test`, 'CommerceFixture-2026', true);
+  for (const sku of ['NORTH-01', 'POND-01']) {
+    await page.goto(new URL('/?q=' + sku, origin).href);
+    await press(page, page.getByRole('button', {name: '加入购物车', exact: true}));
+  }
+  await press(page, page.getByRole('link', {name: /^购物车/}));
+  await page.getByText('已选 2 件 · 2 家店铺 · 商品标价小计 ¥200.00', {exact: true}).waitFor();
+  for (const shop of shops) await page.getByRole('region', {name: shop, exact: true}).waitFor();
+  await fit(page);
+  const panel = page.getByRole('region', {name: '结算', exact: true});
+  await type(page, panel.getByLabel('配送地址'), '测试配送地址');
+  await press(page, panel.getByRole('button', {name: '计算费用', exact: true}));
+  await panel.getByRole('heading', {name: '确认订单金额'}).waitFor();
+  assert.deepEqual(await panel.locator('.shop-cost').allTextContents().then(values => values.map(value => value.trim().replace(/\s+/g, ' '))),
+    ['北仓选物 ¥128.00 含运费 ¥8.00', '池畔工房 ¥88.00 含运费 ¥8.00']);
+  await panel.getByText('¥216.00', {exact: true}).waitFor();
+  await screenshot(panel, 'checkout', width);
+  await press(page, panel.getByRole('button', {name: '确认订单', exact: true}));
+  const order = page.locator('article.order');
+  await order.getByText('¥216.00', {exact: true}).waitFor();
+  await order.getByText('配送运费 ¥16.00', {exact: true}).waitFor();
+  const split = [];
+  for (const [shop, amount] of [[shops[0], '¥128.00'], [shops[1], '¥88.00']]) {
+    const child = order.getByRole('heading', {name: new RegExp('^' + shop)}).locator('../..');
+    await child.getByText(amount, {exact: true}).waitFor();
+    split.push((await child.getByText(/子订单 #\d+ · 含运费 ¥8\.00/).innerText()).match(/#(\d+)/)[1]);
+  }
+  assert.notEqual(split[0], split[1]);
+  await press(page, order.getByRole('button', {name: '模拟支付', exact: true}));
+  await order.getByRole('heading', {name: /订单 #\d+ 已付款/}).waitFor();
+  await fit(page);
+  await screenshot(order, 'paid-order', width);
+  return {width, goods: 20000, freight: 1600, paid: 21600, shop_totals: [12800, 8800], child_orders: split};
+}
+
+async function changedQuantity(page, width) {
+  await signIn(page, `change-${randomUUID()}@example.test`, 'CommerceFixture-2026', true);
+  await page.goto(new URL('/?q=NORTH-01', origin).href);
+  await press(page, page.getByRole('button', {name: '加入购物车', exact: true}));
+  await press(page, page.getByRole('link', {name: /^购物车/}));
+  const panel = page.getByRole('region', {name: '结算', exact: true});
+  await page.getByLabel('履约方式').selectOption('store');
+  const pickup = panel.getByLabel('北仓选物自提门店');
+  const store = await pickup.locator('option').filter({hasText: '北仓河畔店'}).getAttribute('value');
+  await pickup.selectOption(store);
+  const calculate = panel.getByRole('button', {name: '计算费用', exact: true});
+  const confirm = panel.getByRole('button', {name: '确认订单', exact: true});
+  await press(page, calculate);
+  await panel.getByText('¥120.00', {exact: true}).last().waitFor();
+  const oldToken = await panel.locator('[name="token"]').inputValue();
+  const quantity = page.getByRole('spinbutton', {name: '购买数量，填 0 移除'});
+  await type(page, quantity, '2');
+  await press(page, page.getByRole('button', {name: '更新', exact: true}));
+  await panel.getByRole('status').filter({hasText: '原应付 ¥120.00 已失效'}).waitFor();
+  assert.equal(await confirm.count(), 0);
+  assert.equal(await quantity.inputValue(), '2');
+  assert.equal(await pickup.inputValue(), store);
+  await fit(page);
+  await screenshot(panel, 'stale-quote', width);
+  await press(page, calculate);
+  await panel.locator('dd.checkout-total').getByText('¥240.00', {exact: true}).waitFor();
+  assert.notEqual(await panel.locator('[name="token"]').inputValue(), oldToken);
+  assert.equal(await pickup.inputValue(), store);
+  return {width, old_total: 12000, updated_total: 24000, quantity: 2, pickup: '北仓河畔店'};
+}
+
+async function compareAndTrace(browser, width, fixture) {
+  const buyer = await browser.newPage({viewport: {width, height: 900}});
+  try {
+    await signIn(buyer, 'buyer@example.test', 'CommerceDemo-2026');
+    await buyer.goto(new URL(fixture.store_url, origin).href);
+    const comparison = buyer.getByRole('region', {name: `询价 ${fixture.rfq} 报价对比`, exact: true});
+    const bids = comparison.locator('tbody tr');
+    assert.deepEqual(await bids.locator('th small').allTextContents(), [`报价 #${fixture.awarded_bid}`, `报价 #${fixture.other_bid}`]);
+    for (const bid of await bids.all()) {
+      assert.deepEqual(await bid.locator('.bid-specifications li').allTextContents(), ['一批 · ¥9.00 / 件', '二批 · ¥9.00 / 件']);
+    }
+    assert.deepEqual(await bids.nth(0).locator('td').allTextContents().then(cells => cells.slice(1, 4)), ['¥900.00', '¥0.00', '¥900.00']);
+    assert.deepEqual(await bids.nth(1).locator('td').allTextContents().then(cells => cells.slice(1, 4)), ['¥900.00', '¥6.00', '¥906.00']);
+    await fit(buyer);
+    await screenshot(comparison, 'bid-comparison', width);
+    await press(buyer, bids.nth(0).getByRole('link', {name: '查看并授标'}));
+    assert.equal(new URL(buyer.url()).hash, '#bid-' + fixture.awarded_bid);
+  } finally {
+    await buyer.context().close();
+  }
+
+  const receiver = await browser.newPage({viewport: {width, height: 900}});
+  try {
+    await signIn(receiver, fixture.receiver_email, 'WarehouseFixture-2026');
+    await receiver.goto(new URL(fixture.order_url, origin).href);
+    const awarded = receiver.getByRole('heading', {name: new RegExp('^授标 #' + fixture.award + ' ·')}).locator('..');
+    await awarded.getByText(new RegExp(`获选报价 #${fixture.awarded_bid} · 版本 1`)).waitFor();
+    await awarded.getByText(new RegExp(`回执 #${fixture.receipt} · 采购行 1 · 送货单 DOCK-WEB · 实收 60`)).waitFor();
+    assert.equal(await receiver.getByText(new RegExp(`报价 #${fixture.other_bid}(?:\\D|$)`)).count(), 0);
+    await fit(receiver);
+    await screenshot(awarded, 'awarded-receipt', width);
+    return {width, sorted_totals: [90000, 90600], awarded_bid: fixture.awarded_bid, order: fixture.order, receipt: fixture.receipt, accepted: 60};
+  } finally {
+    await receiver.context().close();
+  }
+}
+
+async function run() {
+  const browser = await chromium.launch({executablePath: process.env.COMMERCE_TEST_CHROME, headless: true});
+  try {
+    const fixture = process.argv[3] ? JSON.parse(process.argv[3]) : null;
+    const proof = [];
+    for (const width of [1440, 390]) {
+      if (fixture) {
+        proof.push(await compareAndTrace(browser, width, fixture));
+      } else {
+        const page = await browser.newPage({viewport: {width, height: 900}});
+        try { proof.push(await checkout(page, width)); }
+        finally { await page.context().close(); }
+        const changed = await browser.newPage({viewport: {width, height: 900}});
+        try { proof.push(await changedQuantity(changed, width)); }
+        finally { await changed.context().close(); }
+      }
+    }
+    console.log(JSON.stringify({chromium: browser.version(), proof}));
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

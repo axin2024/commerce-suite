@@ -7,16 +7,17 @@
     <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<a class="skip-link" href="#main-content">跳至正文</a>
 <header class="top">
     <nav class="wrap" aria-label="主导航">
         <a class="brand" href="/">Commerce <span>Suite</span></a>
         <div class="navlinks">
-            <a href="/">商品目录</a>
+            <a href="/"<?= $page === 'home' ? ' aria-current="page"' : '' ?>>商品目录</a>
             <?php if ($role === 'buyer'): ?>
-                <a href="/?page=cart">购物车 <span class="counter"><?= count($cart) ?></span></a>
-                <a href="/?page=orders">我的订单</a>
+                <a href="/?page=cart"<?= $page === 'cart' ? ' aria-current="page"' : '' ?>>购物车 <span class="counter"><?= count($cart) ?></span></a>
+                <a href="/?page=orders"<?= $page === 'orders' ? ' aria-current="page"' : '' ?>>我的订单</a>
             <?php elseif ($role === 'guest'): ?>
-                <a href="/?page=cart">购物车 <span class="counter"><?= count($cart) ?></span></a>
+                <a href="/?page=cart"<?= $page === 'cart' ? ' aria-current="page"' : '' ?>>购物车 <span class="counter"><?= count($cart) ?></span></a>
             <?php elseif ($role === 'merchant'): ?>
                 <a href="/?page=merchant">商家中心</a>
             <?php elseif ($role === 'admin' || $role === 'finance'): ?>
@@ -27,11 +28,11 @@
                 <a href="/?page=settlements">打款登记</a>
             <?php endif; ?>
             <?php if (in_array($role, ['buyer', 'admin','finance'], true) || ($role === 'merchant' && Commerce::canManage($user, 'catalog'))): ?><a href="/?page=procurement">企业采购</a><?php endif; ?>
-            <a href="/?page=account"><?= $user ? '账号' : '登录 / 注册' ?></a>
+            <a class="account-link" href="/?page=account"<?= $page === 'account' ? ' aria-current="page"' : '' ?>><?= $user ? '账号' : '登录 / 注册' ?></a>
         </div>
     </nav>
 </header>
-<main class="wrap">
+<main class="wrap page-<?= e($page) ?>" id="main-content" tabindex="-1">
     <?php if (isset($_SESSION['notice'])): ?>
         <p class="flash" role="status"><?= e($_SESSION['notice']) ?></p>
         <?php unset($_SESSION['notice']); ?>
