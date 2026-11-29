@@ -48,10 +48,20 @@ async function signIn(page, email, password, register = false) {
   await page.getByRole('heading', {name: email, exact: true}).waitFor();
 }
 
+async function searchForSku(page, sku) {
+  const navigation = page.getByRole('navigation', {name: '主导航'});
+  await press(page, navigation.getByRole('link', {name: '商品目录', exact: true}));
+  await type(page, page.getByRole('textbox', {name: '搜索商品名称、规格或 SKU', exact: true}), sku);
+  await Promise.all([
+    page.waitForURL(url => url.searchParams.get('q') === sku),
+    press(page, page.getByRole('button', {name: '搜索', exact: true})),
+  ]);
+}
+
 async function checkout(page, width) {
   await signIn(page, `checkout-${randomUUID()}@example.test`, 'CommerceFixture-2026', true);
   for (const sku of ['NORTH-01', 'POND-01']) {
-    await page.goto(new URL('/?q=' + sku, origin).href);
+    await searchForSku(page, sku);
     await press(page, page.getByRole('button', {name: '加入购物车', exact: true}));
   }
   await press(page, page.getByRole('link', {name: /^购物车/}));
@@ -86,7 +96,7 @@ async function checkout(page, width) {
 
 async function changedQuantity(page, width) {
   await signIn(page, `change-${randomUUID()}@example.test`, 'CommerceFixture-2026', true);
-  await page.goto(new URL('/?q=NORTH-01', origin).href);
+  await searchForSku(page, 'NORTH-01');
   await press(page, page.getByRole('button', {name: '加入购物车', exact: true}));
   await press(page, page.getByRole('link', {name: /^购物车/}));
   const panel = page.getByRole('region', {name: '结算', exact: true});
