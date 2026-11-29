@@ -122,11 +122,43 @@ trait PromotionOperations
     {
         $this->actor($buyer, 'buyer');
         return $this->rows("SELECT p.id,r.name,r.discount,r.threshold,r.ends_at,r.stack_member_price,r.refund_coupon,
-            r.discount_strategy,r.rate_bps,r.strategy_label,
+            r.discount_strategy,r.rate_bps,r.strategy_label,r.category_id,k.name AS category_name,
             CASE WHEN c.redeemed_at IS NOT NULL THEN 'used' WHEN c.order_id IS NOT NULL THEN 'held'
-                 WHEN p.enabled=0 OR r.ends_at<=UTC_TIMESTAMP() THEN 'unavailable' ELSE 'available' END AS status
+                 WHEN p.enabled=0 OR r.ends_at<=UTC_TIMESTAMP() THEN 'unavailable' ELSE 'available' END AS status,
+            CASE WHEN r.ends_at<=UTC_TIMESTAMP() THEN 'expired' WHEN p.enabled=0 THEN 'disabled' END AS unavailable_reason
             FROM coupon_claims c JOIN promotions p ON p.id=c.promotion_id JOIN promotion_revisions r ON r.id=c.revision_id
+            LEFT JOIN product_categories k ON k.id=r.category_id
             WHERE c.buyer_id=? ORDER BY c.claimed_at DESC,p.id DESC", [$buyer]);
+    }
+
+    public function cartCoupons(int $buyer, array $selected): array
+    {
+        $plus = $this->actor($buyer, 'buyer')['member_level'] === 'plus';
+        $items = [];
+        foreach ($selected as $line) {
+            if (!$line['on_sale'] || $line['available'] < $line['quantity']) {
+                continue;
+            }
+            $items[$line['product_id']] = [
+                'shop' => (int) $line['shop_id'],
+                'category_id' => $line['category_id'] === null ? null : (int) $line['category_id'],
+                'quantity' => (int) $line['quantity'], 'list_price' => (int) $line['price'],
+                'unit_price' => (int) ($plus ? ($line['member_price'] ?? $line['price']) : $line['price']),
+            ];
+        }
+        return array_map(function (array $coupon) use ($selected, $items): array {
+            $reason = match ($coupon['status']) {
+                'used', 'held' => $coupon['status'],
+                'unavailable' => $coupon['unavailable_reason'],
+                default => !$selected ? 'no_selection' : (count($items) !== count($selected) ? 'cart_changed' : null),
+            };
+            if ($reason !== null) {
+                return $coupon + ['cart_reason' => $reason, 'cart_discount' => 0, 'cart_eligible_goods' => 0];
+            }
+            $evaluation = $this->evaluatePromotion($items, $coupon);
+            return $coupon + ['cart_reason' => $evaluation['reason'], 'cart_discount' => $evaluation['discount'],
+                'cart_eligible_goods' => $evaluation['eligible_goods']];
+        }, $this->buyerCoupons($buyer));
     }
 
     // Called after the parent order has been locked and the confirmed quantity applied.
@@ -183,6 +215,21 @@ trait PromotionOperations
 
     private function promotionPrice(array $items, array $campaign): ?array
     {
+        $evaluation = $this->evaluatePromotion($items, $campaign);
+        if ($evaluation['reason'] !== null) {
+            return null;
+        }
+        $amount = $evaluation['discount'];
+        return [
+            'promotion' => ['id' => (int) $campaign['promotion_id'], 'revision_id' => (int) $campaign['id'],
+                'name' => $campaign['name'], 'claimed' => (bool) $campaign['requires_claim']],
+            'prices' => $evaluation['prices'], 'parts' => self::allocate($amount, $evaluation['eligible']),
+            'charge' => $evaluation['charge'] - $amount,
+        ];
+    }
+
+    private function evaluatePromotion(array $items, array $campaign): array
+    {
         $eligibleShops = $eligible = $prices = [];
         $charge = 0;
         foreach ($items as $id => $item) {
@@ -197,19 +244,20 @@ trait PromotionOperations
         }
         $eligibleGoods = array_sum($eligible);
         $threshold = (int) $campaign['threshold'];
-        if (count($eligibleShops) < 2 || $eligibleGoods < $threshold) {
-            return null;
+        $reason = match (true) {
+            !$eligible => 'scope',
+            count($eligibleShops) < 2 => 'shops',
+            $eligibleGoods < $threshold => 'threshold',
+            default => null,
+        };
+        $amount = 0;
+        if ($reason === null) {
+            $rate = $campaign['rate_bps'] === null ? null : (int) $campaign['rate_bps'];
+            $amount = $this->promotionStrategies->discount($campaign['discount_strategy'], $eligibleGoods, $threshold,
+                (int) $campaign['discount'], $rate);
+            $reason = $amount === 0 ? 'no_discount' : null;
         }
-        $rate = $campaign['rate_bps'] === null ? null : (int) $campaign['rate_bps'];
-        $amount = $this->promotionStrategies->discount($campaign['discount_strategy'], $eligibleGoods, $threshold,
-            (int) $campaign['discount'], $rate);
-        if ($amount === 0) {
-            return null;
-        }
-        return [
-            'promotion' => ['id' => (int) $campaign['promotion_id'], 'revision_id' => (int) $campaign['id'],
-                'name' => $campaign['name'], 'claimed' => (bool) $campaign['requires_claim']],
-            'prices' => $prices, 'parts' => self::allocate($amount, $eligible), 'charge' => $charge - $amount,
-        ];
+        return ['reason' => $reason, 'discount' => $amount, 'eligible_goods' => $eligibleGoods,
+            'prices' => $prices, 'eligible' => $eligible, 'charge' => $charge];
     }
 }

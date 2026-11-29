@@ -38,13 +38,12 @@
             ?>
             <?php if (!$coupons): ?><p class="muted">暂无优惠券。</p><?php endif; ?>
             <?php foreach ($coupons as $coupon): ?>
-                <div class="record">
-                    <div><strong><?= e($coupon['name']) ?></strong>
-                        <p class="muted"><?= e(promotionTerms($coupon)) ?>
-                            <?= $coupon['ends_at'] ? ' · 截至 ' . e($coupon['ends_at']) . ' UTC' : '' ?>
-                            <?= $coupon['refund_coupon'] ? ' · 全单退完返还未过期券' : '' ?></p></div>
-                    <span><?= e($states[$coupon['status']]) ?></span>
-                </div>
+                <article class="coupon-card" aria-label="<?= e($coupon['name']) ?>">
+                    <h3><?= e($coupon['name']) ?></h3>
+                    <p><?= e($coupon['status'] === 'unavailable' && $coupon['unavailable_reason'] === 'expired' ? '已过期' : $states[$coupon['status']]) ?></p>
+                    <?php require __DIR__ . '/coupon_terms.php'; ?>
+                    <?php if ($coupon['refund_coupon']): ?><p class="muted">全单退完返还未过期券</p><?php endif; ?>
+                </article>
             <?php endforeach; ?>
             <a href="/">查看商城活动</a>
         </section>

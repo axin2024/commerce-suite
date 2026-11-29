@@ -389,9 +389,9 @@ final class Commerce
     {
         $this->actor($buyer, 'buyer');
         return $this->rows("SELECT c.product_id,c.quantity,c.selected,c.revision,p.sku,p.name,p.price,p.shop_id,
-            r.color,r.size,s.name AS shop_name,b.code AS preorder_code,b.expected_on,
+            r.color,r.size,r.category_id,r.member_price,s.name AS shop_name,b.code AS preorder_code,b.expected_on,
             CASE WHEN b.id IS NULL THEN p.stock-p.reserved ELSE b.quota-b.held-b.sold END AS available,
-            (p.status='active' AND s.status='active'
+            (p.status='active' AND s.status='active' AND r.id IS NOT NULL
                 AND (b.id IS NULL OR (b.state='open' AND b.closes_at>UTC_TIMESTAMP()))) AS on_sale
             FROM cart_lines c JOIN products p ON p.id=c.product_id JOIN shops s ON s.id=p.shop_id
             LEFT JOIN product_releases r ON r.id=p.release_id

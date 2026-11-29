@@ -57,8 +57,12 @@
                 $savedQuote = null;
             }
             $revisions = array_column($selected, 'revision', 'product_id');
-            $quote = empty($savedQuote['requires_refresh']) && ($savedQuote['cart_revisions'] ?? null) === $revisions ? $savedQuote : null;
-            $coupons = array_filter($app->buyerCoupons((int) $user['id']), static fn(array $coupon): bool => $coupon['status'] === 'available');
+            $coupons = $app->cartCoupons((int) $user['id'], $selected);
+            $couponOptions = array_filter($coupons, static fn(array $coupon): bool => $coupon['status'] === 'available');
+            $usableCoupons = array_column(array_filter($couponOptions, static fn(array $coupon): bool => $coupon['cart_reason'] === null), 'id');
+            $quotedCoupon = $savedQuote['coupon'] ?? null;
+            $quote = empty($savedQuote['requires_refresh']) && ($savedQuote['cart_revisions'] ?? null) === $revisions
+                && ($quotedCoupon === null || in_array($quotedCoupon, $usableCoupons, true)) ? $savedQuote : null;
             $loyaltyPolicy = $app->loyaltyPolicy();
             $pickupOptions = [];
             foreach ($app->checkoutPickupLocations((int) $user['id']) as $location) {
@@ -86,14 +90,35 @@
                     </select>
                 </label>
             <?php endforeach; ?>
-            <?php if ($coupons): ?>
+            <?php if ($couponOptions): ?>
                 <label>优惠券<select name="coupon">
                     <option value="">系统匹配可用活动</option>
-                    <?php foreach ($coupons as $coupon): ?>
-                        <option value="<?= e($coupon['id']) ?>"<?= ($savedQuote['coupon'] ?? null) === (int) $coupon['id'] ? ' selected' : '' ?>>
-                            <?= e($coupon['name']) ?></option>
+                    <?php foreach ($couponOptions as $coupon): ?>
+                        <option value="<?= e($coupon['id']) ?>"<?= $coupon['cart_reason'] !== null ? ' disabled'
+                            : ($quotedCoupon === (int) $coupon['id'] ? ' selected' : '') ?>>
+                            <?= e($coupon['name']) ?><?= $coupon['cart_reason'] !== null ? ' · 当前不可用' : '' ?></option>
                     <?php endforeach; ?>
                 </select></label>
+            <?php endif; ?>
+            <?php if ($coupons): ?>
+                <details class="cart-coupons" open>
+                    <summary>已领优惠券 · <?= count($usableCoupons) ?> 张适用</summary>
+                    <?php foreach ($coupons as $coupon): ?>
+                        <?php $reason = match ($coupon['cart_reason']) {
+                            null => '可用，预计优惠 ' . cash($coupon['cart_discount']),
+                            'used' => '已使用', 'held' => '已被待付款订单占用', 'expired' => '已过期', 'disabled' => '活动已暂停',
+                            'no_selection' => '请先勾选参加结算的商品', 'cart_changed' => '已选商品有下架或库存不足，请调整后重试',
+                            'scope' => '已选商品均不在适用范围内', 'shops' => '适用商品未覆盖两家店铺',
+                            'threshold' => '范围内已选商品 ' . cash($coupon['cart_eligible_goods']) . '，尚未达到使用门槛',
+                            'no_discount' => '当前已选商品未产生优惠',
+                        }; ?>
+                        <article class="coupon-card" aria-label="<?= e($coupon['name']) ?>">
+                            <h3><?= e($coupon['name']) ?></h3>
+                            <p><?= e($reason) ?></p>
+                            <?php require __DIR__ . '/coupon_terms.php'; ?>
+                        </article>
+                    <?php endforeach; ?>
+                </details>
             <?php endif; ?>
             <?php if (!empty($loyaltyPolicy['redeem_percent'])): ?>
                 <?php $available = min(Commerce::MAX_POINTS_PER_ORDER, (int) $app->loyaltyAccount((int) $user['id'])['available']); ?>

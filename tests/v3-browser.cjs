@@ -125,6 +125,79 @@ async function changedQuantity(page, width) {
   return {width, old_total: 12000, updated_total: 24000, quantity: 2, pickup: '北仓河畔店'};
 }
 
+async function seedCouponRules(browser) {
+  const page = await browser.newPage();
+  const expires = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16);
+  const coupons = [
+    {code:'v3-general-coupon', name:'两店满 150 减 12', threshold:'150', category:'全场'},
+    {code:'v3-threshold-coupon', name:'两店满 260 减 12', threshold:'260', category:'全场'},
+    {code:'v3-bags-coupon', name:'箱包跨店券', threshold:'100', category:'箱包'},
+  ];
+  try {
+    await signIn(page, 'admin@example.test', 'CommerceDemo-2026');
+    await page.goto(new URL('/?page=platform#marketing', origin).href);
+    const editor = page.locator('details').filter({has: page.locator('summary', {hasText:'发布跨店活动'})});
+    for (const coupon of coupons) {
+      await press(page, editor.locator('summary'));
+      await editor.getByLabel('活动编号').fill(coupon.code);
+      await editor.getByLabel('活动名称').fill(coupon.name);
+      await editor.getByLabel('门槛（元）').fill(coupon.threshold);
+      await editor.getByLabel('固定减免或优惠上限（元）').fill('12');
+      await editor.getByLabel('活动分类').selectOption({label:coupon.category});
+      await editor.getByLabel('结束时间（UTC，选填）').fill(expires);
+      await Promise.all([page.waitForNavigation(), press(page, editor.getByRole('button', {name:'发布活动', exact:true}))]);
+      await page.locator('#marketing .record').getByText(coupon.name, {exact:true}).waitFor();
+    }
+  } finally {
+    await page.context().close();
+  }
+  return {coupons, expires:expires.replace('T', ' ') + ':00 UTC'};
+}
+
+async function verifyCartCoupons(page, width, fixture) {
+  await signIn(page, `coupon-${randomUUID()}@example.test`, 'CommerceFixture-2026', true);
+  for (const coupon of fixture.coupons) {
+    await page.goto(origin.href);
+    const card = page.locator('.record').filter({has: page.getByText(coupon.name, {exact:true})});
+    await press(page, card.getByRole('button', {name:'领券', exact:true}));
+    await page.waitForURL(url => url.searchParams.get('page') === 'account');
+  }
+  await page.goto(new URL('/?page=account#coupons', origin).href);
+  const [general, high, scoped] = fixture.coupons.map(coupon => coupon.name);
+  const accountCard = page.getByRole('article', {name:scoped, exact:true});
+  await accountCard.getByText('箱包，至少两家参与店铺', {exact:true}).waitFor();
+  await accountCard.getByText('满 ¥100.00 减 ¥12.00', {exact:false}).waitFor();
+  await accountCard.getByText(fixture.expires, {exact:true}).waitFor();
+  await screenshot(page.locator('#coupons'), 'coupon-wallet', width);
+  for (const sku of ['NORTH-01', 'POND-01']) {
+    await searchForSku(page, sku);
+    await press(page, page.getByRole('button', {name:'加入购物车', exact:true}));
+  }
+  await press(page, page.getByRole('link', {name:/^购物车/}));
+  const card = name => page.getByRole('article', {name, exact:true});
+  await card(general).getByText('可用，预计优惠 ¥12.00', {exact:true}).waitFor();
+  await card(high).getByText('范围内已选商品 ¥200.00，尚未达到使用门槛', {exact:true}).waitFor();
+  await card(scoped).getByText('适用商品未覆盖两家店铺', {exact:true}).waitFor();
+  await fit(page);
+  await screenshot(page.locator('.cart-coupons'), 'coupon-eligibility', width);
+  const panel = page.getByRole('region', {name:'结算', exact:true});
+  const select = panel.getByRole('combobox', {name:'优惠券', exact:true});
+  assert.equal(await select.getByRole('option', {name:`${high} · 当前不可用`, exact:true}).isDisabled(), true);
+  await select.selectOption({label:general});
+  const applied = await select.inputValue();
+  await type(page, panel.getByLabel('配送地址'), '测试配送地址');
+  await press(page, panel.getByRole('button', {name:'计算费用', exact:true}));
+  await panel.locator('dd.checkout-total').getByText('¥204.00', {exact:true}).waitFor();
+  assert.equal(await select.inputValue(), applied);
+  const north = page.getByRole('region', {name:'北仓选物', exact:true});
+  await press(page, north.getByRole('checkbox', {name:'参加结算', exact:true}), 'Space');
+  await press(page, north.getByRole('button', {name:'更新', exact:true}));
+  await card(scoped).getByText('已选商品均不在适用范围内', {exact:true}).waitFor();
+  await card(general).getByText('适用商品未覆盖两家店铺', {exact:true}).waitFor();
+  await panel.getByRole('status').filter({hasText:'原应付 ¥204.00 已失效'}).waitFor();
+  return {width, scoped_expiry:fixture.expires, active_discount_minor:1200, quoted_minor:20400, refreshed_after_deselection:true};
+}
+
 async function compareAndTrace(browser, width, fixture) {
   const buyer = await browser.newPage({viewport: {width, height: 900}});
   try {
@@ -167,8 +240,13 @@ async function run() {
   try {
     const fixture = process.argv[3] ? JSON.parse(process.argv[3]) : null;
     const proof = [];
+    const couponFixture = process.env.COMMERCE_TEST_COUPONS ? await seedCouponRules(browser) : null;
     for (const width of [1440, 390]) {
-      if (fixture) {
+      if (couponFixture) {
+        const buyer = await browser.newPage({viewport:{width,height:900}});
+        try { proof.push(await verifyCartCoupons(buyer, width, couponFixture)); }
+        finally { await buyer.context().close(); }
+      } else if (fixture) {
         proof.push(await compareAndTrace(browser, width, fixture));
       } else {
         const page = await browser.newPage({viewport: {width, height: 900}});

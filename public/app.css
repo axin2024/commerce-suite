@@ -74,6 +74,12 @@ main { min-height: 70vh; padding-block: 1.5rem 2.5rem; }
 .record, .suborder, .inventory { border-top: 1px solid var(--line); padding-block: .8rem; }
 .record > *, .suborder > * { max-width: 100%; }
 .record p { margin: .15rem 0 0; }
+.coupon-card { border-top: 1px solid var(--line); padding-block: .55rem; overflow-wrap: anywhere; }
+.coupon-card h3, .coupon-card p { margin: .2rem 0; }
+.coupon-terms { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .15rem .6rem; margin: .4rem 0; }
+.coupon-terms dt { font-weight: 650; }
+.coupon-terms dd { margin: 0; }
+.cart-coupons > summary { cursor: pointer; font-weight: 700; }
 .suborder { margin-top: .55rem; }
 .suborder .record { border-top-style: dashed; }
 .badge { display: inline-block; border-radius: 999px; padding: .15em .6em; background: #edf0e9; color: #46574a; font-size: .76rem; vertical-align: middle; }
@@ -165,7 +171,7 @@ th { background: #eef1e8; color: var(--ink); }
 .cart-layout { display: grid; align-items: start; gap: clamp(1rem, 3vw, 2rem); grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 .cart-shop { padding-bottom: .4rem; }
 .checkout-panel { position: sticky; top: .75rem; }
-.checkout-panel:has(.shop-costs) { position: static; }
+.checkout-panel:has(.shop-costs, .cart-coupons[open]) { position: static; }
 .shop-costs { border-top: 1px solid var(--line); margin-top: 1.15rem; padding-top: .8rem; }
 .shop-cost { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .75rem; margin-block: .55rem; }
 .shop-cost strong { overflow-wrap: anywhere; }
