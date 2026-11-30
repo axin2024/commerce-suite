@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/catalog_media.php';
 $categories = $app->categories();
 $pending = $app->rows("SELECT r.*,p.sku,p.release_id,s.name AS shop_name,c.name AS category_name,f.name AS family_name
     FROM product_releases r JOIN products p ON p.id=r.product_id JOIN shops s ON s.id=p.shop_id
@@ -26,6 +27,9 @@ $pending = $app->rows("SELECT r.*,p.sku,p.release_id,s.name AS shop_name,c.name 
                 <p class="muted">待审版本 #<?= e($proposal['id']) ?>
                     <?php if ($proposal['release_id']): ?> · 在售记录版本 #<?= e($proposal['release_id']) ?><?php endif; ?>
                 </p>
+                <?php foreach ($app->releaseMedia((int) $proposal['id']) as $asset): ?>
+                    <img class="storefront-review-thumbnail" src="<?= e(storefrontMediaUrl((int) $asset['id'], true)) ?>" alt="<?= e($asset['alt']) ?>" width="90" height="70" loading="lazy">
+                <?php endforeach; ?>
             </div>
             <?php form('sku_review'); echo field('release', $proposal['id']); ?>
             <label>处理依据<input name="reason" maxlength="250" placeholder="拒绝时必填"></label>

@@ -11,7 +11,8 @@ foreach ($app->merchantPreorders((int) $user['id']) as $batch) {
     $productBatches[$batch['product_id']][] = $batch;
 }
 $releaseStates = ['legacy' => '旧版导入', 'pending' => '待审核', 'approved' => '通过', 'rejected' => '拒绝', 'withdrawn' => '已撤回'];
-$skuForm = static function (?array $product) use ($categories): void {
+$galleryAssets = $app->merchantStorefrontMedia((int) $user['id']);
+$skuForm = static function (?array $product) use ($app, $categories, $galleryAssets): void {
     $current = $product['proposed_price'] ?? $product['price'] ?? null;
     $selectedCategory = $product['category_id'] ?? null;
     form('sku_submit');
@@ -42,6 +43,21 @@ $skuForm = static function (?array $product) use ($categories): void {
         <label class="inline"><input type="checkbox" name="delivery" value="1"<?= ($product['delivery'] ?? 1) ? ' checked' : '' ?>>配送</label>
         <label class="inline"><input type="checkbox" name="pickup" value="1"<?= ($product['pickup'] ?? 1) ? ' checked' : '' ?>>门店自提</label>
     </div>
+    <?php if ($galleryAssets):
+        $selectedMedia = !empty($product['latest_id']) ? array_column($app->releaseMedia((int) $product['latest_id']), 'id') : []; ?>
+        <details<?= $selectedMedia ? ' open' : '' ?>><summary>规格图片</summary>
+            <p class="muted">顺序从左到右，第一张是商品封面。可在<a href="/?page=storefront_manage#storefront-media">店铺素材</a>上传更多图片。</p>
+            <div class="inputs">
+                <?php for ($position = 0; $position < 6; $position++): ?>
+                    <label>图片 <?= $position + 1 ?><select name="gallery[]"><option value="">空</option>
+                        <?php foreach ($galleryAssets as $option): ?>
+                            <option value="<?= e($option['id']) ?>"<?= $option['id'] === ($selectedMedia[$position] ?? null) ? ' selected' : '' ?>><?= e($option['alt']) ?> · #<?= e($option['id']) ?></option>
+                        <?php endforeach; ?>
+                    </select></label>
+                <?php endfor; ?>
+            </div>
+        </details>
+    <?php endif; ?>
     <button>提交发布审核</button></form>
     <?php
 };

@@ -937,6 +937,33 @@ same(true, $app->expireOrders() >= 1, 'expiry worker processed order');
 same(0, (int) $app->rows('SELECT reserved FROM products WHERE id=?', [$race])[0]['reserved'], 'expired stock released');
 same(false, $app->cancel($expired), 'expiry replay is a no-op');
 
+$mixedBuyers = [$app->register("mixed-a-$tag@example.test", $pw), $app->register("mixed-b-$tag@example.test", $pw)];
+$mixedQuotes = [];
+foreach ($mixedBuyers as $mixedBuyer) {
+    $app->setCartLine($mixedBuyer, $race, 1, true);
+    $app->setCartLine($mixedBuyer, $b, 1, true);
+    $mixedQuotes[$mixedBuyer] = $app->quoteCart($mixedBuyer, 'mixed', '并发配送地址', pickupLocations: $pondLocations,
+        fulfillment: [$race => 'web', $b => 'store'])['token'];
+}
+same(['placed', 'unavailable'], compete('race-worker', array_map(
+    static fn (int $mixedBuyer): array => [$mixedBuyer, $mixedQuotes[$mixedBuyer]], $mixedBuyers)),
+    'mixed checkout reserves the last available delivery unit for one buyer');
+same(1, (int) $app->rows('SELECT reserved FROM products WHERE id=?', [$race])[0]['reserved'],
+    'mixed checkout holds exactly one unit');
+$mixedOrders = $app->rows('SELECT id,buyer_id,total FROM orders WHERE buyer_id IN (?,?)', $mixedBuyers);
+same(1, count($mixedOrders), 'losing mixed quote creates no payment order');
+$winningOrder = (int) $mixedOrders[0]['id'];
+$winningBuyer = (int) $mixedOrders[0]['buyer_id'];
+$losingBuyer = $mixedBuyers[0] === $winningBuyer ? $mixedBuyers[1] : $mixedBuyers[0];
+denied(fn() => $app->confirmCartQuote($losingBuyer, $mixedQuotes[$losingBuyer]), 'loser cannot reconfirm the unavailable mixed quote');
+denied(fn() => $app->demoPay($losingBuyer, $winningOrder, "mixed-loser-$tag", (int) $mixedOrders[0]['total']),
+    'loser cannot pay the winning mixed order');
+same(true, $app->cancel($winningOrder, $winningBuyer), 'cancel mixed order and release both groups');
+denied(fn() => $app->place($losingBuyer, $mixedQuotes[$losingBuyer]), 'stock release cannot make a rejected mixed quote payable');
+$replacement = $app->quoteCart($losingBuyer, 'mixed', '并发配送地址', pickupLocations: $pondLocations,
+    fulfillment: [$race => 'web', $b => 'store']);
+same(true, $replacement['token'] !== $mixedQuotes[$losingBuyer], 'a new quote can be requested after stock is released');
+
 $stale = $app->quote($buyer, [$b => 1], 'store', '', pickupLocations: $pondLocations);
 $cupUpdate = $app->submitSku($pond, $b, "P-$tag", '池畔早餐杯', 8100, 0, $home, '池畔陶瓷', '湖蓝', '300ml', true, true, $cupRelease);
 same(8000, (int) $app->catalog("P-$tag")[0]['price'], 'pending price does not overwrite the current release');

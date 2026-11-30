@@ -16,7 +16,7 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
 <?php if ($shop['status'] === 'suspended'): ?><p class="panel">店铺暂停接单，已接订单可继续履约和售后。</p><?php endif; ?>
 <div class="tabs">
     <?php if ($isOwner): ?><a href="#business">入驻资料</a><a href="#staff">店铺成员</a><?php endif; ?>
-    <?php if ($canCatalog): ?><a href="#products">商品库存</a><?php endif; ?>
+    <?php if ($canCatalog): ?><a href="/?page=storefront_manage">店面与素材</a><a href="#products">商品库存</a><?php endif; ?>
     <?php if ($isOwner && $canOperate): ?>
         <a href="#freight">运费规则</a><a href="/?page=sales_channels">外部销售渠道</a>
     <?php endif; ?>
@@ -78,7 +78,7 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
         FROM merchant_orders m JOIN orders o ON o.id=m.order_id
         LEFT JOIN channel_orders co ON co.order_id=m.order_id
         LEFT JOIN catalog_channels c ON c.id=co.channel_id AND c.shop_id=m.shop_id
-        WHERE m.shop_id=? AND o.channel='web' AND m.status IN ('ready','partial','shipped','fulfilled')
+        WHERE m.shop_id=? AND m.fulfillment_channel='web' AND m.status IN ('ready','partial','shipped','fulfilled')
         ORDER BY m.id DESC LIMIT 50", [$shop['id']]); ?>
 <section class="panel" id="fulfillment">
     <div class="heading"><h2>订单履约</h2><a href="/?page=merchant_orders">查询历史订单</a></div>

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CatalogOperations.php';
+require_once __DIR__ . '/StorefrontOperations.php';
 require_once __DIR__ . '/ProcurementOperations.php';
 require_once __DIR__ . '/ProcurementPricing.php';
 require_once __DIR__ . '/ProcurementTenders.php';
@@ -35,6 +36,7 @@ final class RuleViolation extends RuntimeException {}
 final class Commerce
 {
     use CatalogOperations;
+    use StorefrontOperations;
     use ProcurementOperations;
     use ProcurementPricing;
     use ProcurementTenders;
@@ -389,13 +391,16 @@ final class Commerce
     {
         $this->actor($buyer, 'buyer');
         return $this->rows("SELECT c.product_id,c.quantity,c.selected,c.revision,p.sku,p.name,p.price,p.shop_id,
-            r.color,r.size,r.category_id,r.member_price,s.name AS shop_name,b.code AS preorder_code,b.expected_on,
+            r.color,r.size,r.category_id,r.member_price,r.delivery,r.pickup,s.name AS shop_name,b.code AS preorder_code,b.expected_on,
+            media.id AS cover_media_id,
             CASE WHEN b.state='open' AND b.closes_at<=UTC_TIMESTAMP() THEN 'closed' ELSE b.state END AS preorder_state,
             CASE WHEN b.id IS NULL THEN p.stock-p.reserved ELSE b.quota-b.held-b.sold END AS available,
             (p.status='active' AND s.status='active' AND r.id IS NOT NULL
                 AND (b.id IS NULL OR (b.state='open' AND b.closes_at>UTC_TIMESTAMP()))) AS on_sale
             FROM cart_lines c JOIN products p ON p.id=c.product_id JOIN shops s ON s.id=p.shop_id
             LEFT JOIN product_releases r ON r.id=p.release_id
+            LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
             LEFT JOIN preorder_batches b ON b.id=c.preorder_batch_id
             WHERE c.buyer_id=? ORDER BY c.product_id", [$buyer]);
     }
@@ -407,8 +412,10 @@ final class Commerce
         }
         $placeholders = implode(',', array_fill(0, count($cart), '?'));
         $lines = $this->rows("SELECT p.id AS product_id,p.sku,p.name,p.price,p.shop_id,p.stock-p.reserved AS available,
-            r.color,r.size,s.name AS shop_name,(p.status='active' AND s.status='active') AS on_sale
+            r.color,r.size,s.name AS shop_name,media.id AS cover_media_id,(p.status='active' AND s.status='active') AS on_sale
             FROM products p JOIN shops s ON s.id=p.shop_id JOIN product_releases r ON r.id=p.release_id
+            LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
             WHERE p.id IN ($placeholders) ORDER BY p.id", array_keys($cart));
         foreach ($lines as &$line) {
             $line['quantity'] = $cart[$line['product_id']];
@@ -525,13 +532,17 @@ final class Commerce
 
     private function priceCart(
         ?int $buyer, array $cart, string $channel, string $destination, ?int $coupon, bool $lock, array $pickupLocations, array $preorders,
-        int $points,
+        int $points, array $fulfillment = [],
     ): array {
-        $pickup = $channel === 'store';
-        $destination = $pickup ? '门店自提' : trim($destination);
-        if (!in_array($channel, ['web', 'store'], true) || $destination === '' || strlen($destination) > 250
-            || !$cart || count($cart) > 30 || (!$pickup && $pickupLocations)) {
+        $mixed = $channel === 'mixed';
+        $destination = $channel === 'store' ? '门店自提' : trim($destination);
+        if (!in_array($channel, ['web', 'store', 'mixed'], true) || $destination === '' || strlen($destination) > 250
+            || !$cart || count($cart) > 30 || ($channel === 'web' && $pickupLocations)) {
             throw new RuleViolation('请选择履约方式，配送需填写地址，购物车最多容纳 30 种 SKU。');
+        }
+        if ($mixed && (array_diff_key($cart, $fulfillment) || array_diff_key($fulfillment, $cart)
+                || !in_array('web', $fulfillment, true) || !in_array('store', $fulfillment, true))) {
+            throw new RuleViolation('请为每件已选商品指定履约方式，混合结算须包含配送和自提。');
         }
         if (array_diff_key($preorders, $cart)) {
             throw new RuleViolation('预售批次与当前商品不符，请刷新。');
@@ -540,7 +551,7 @@ final class Commerce
             : $this->one('SELECT member_level FROM users WHERE id=?' . ($lock ? ' FOR SHARE' : ''), [$buyer]);
         $hasMemberPrice = ($member['member_level'] ?? null) === 'plus';
         ksort($cart, SORT_NUMERIC);
-        $items = $shops = [];
+        $items = $shops = $requiredPickupLocations = [];
         foreach ($cart as $id => $quantity) {
             if (!is_int($id) || $id < 1 || !is_int($quantity) || $quantity < 1 || $quantity > 99) {
                 throw new RuleViolation('每种 SKU 的购买数量须为 1–99。');
@@ -555,7 +566,8 @@ final class Commerce
             if (!$shop) {
                 throw new RuleViolation('商品已下架或店铺已停业，请更新购物车。');
             }
-            if (!$product[$channel === 'web' ? 'delivery' : 'pickup']) {
+            $mode = $mixed ? $fulfillment[$id] : $channel;
+            if (!in_array($mode, ['web', 'store'], true) || !$product[$mode === 'web' ? 'delivery' : 'pickup']) {
                 throw new RuleViolation('有商品不支持当前履约方式，请调整商品或渠道。');
             }
             $batchId = $preorders[$id] ?? null;
@@ -566,18 +578,23 @@ final class Commerce
                 throw new RuleViolation('商品可用库存不足，请调整购买数量。');
             }
             $shopId = (int) $shop['id'];
-            if (!isset($shops[$shopId])) {
-                $shops[$shopId] = ['warehouses' => [], 'shipping' => 0, 'total' => 0];
-                if ($pickup) {
+            $group = $mixed ? "$shopId:$mode" : $shopId;
+            if (!isset($shops[$group])) {
+                $shops[$group] = ['warehouses' => [], 'shipping' => 0, 'total' => 0];
+                if ($mixed) {
+                    $shops[$group] += ['shop_id' => $shopId, 'channel' => $mode];
+                }
+                if ($mode === 'store') {
                     $location = $pickupLocations[$shopId] ?? null;
                     if (!is_int($location) || $location < 1) {
                         throw new RuleViolation('请为购物车中的每家店铺选择自提门店。');
                     }
-                    $shops[$shopId]['pickup'] = $this->pickupSelection($shopId, $location, $lock);
+                    $shops[$group]['pickup'] = $this->pickupSelection($shopId, $location, $lock);
+                    $requiredPickupLocations[$shopId] = $location;
                 }
             }
             $price = (int) $product['price'];
-            $pickupWarehouse = $shops[$shopId]['pickup']['warehouse_id'] ?? null;
+            $pickupWarehouse = $shops[$group]['pickup']['warehouse_id'] ?? null;
             $batch = $batchId === null ? null : $this->selectPreorder($id, $batchId, $quantity, $lock);
             if ($batch && $pickupWarehouse !== null && $batch['warehouse_id'] !== $pickupWarehouse) {
                 throw new RuleViolation('该预售批次无法在所选门店提货，请选择其对应门店。');
@@ -594,12 +611,18 @@ final class Commerce
             if ($batch) {
                 $items[$id]['preorder'] = $batch;
             }
+            if ($mixed) {
+                $items[$id]['fulfillment_group'] = $group;
+            }
             foreach ($allocation as $warehouse => $units) {
-                $shops[$shopId]['warehouses'][$warehouse] = ($shops[$shopId]['warehouses'][$warehouse] ?? 0) + $units;
+                $shops[$group]['warehouses'][$warehouse] = ($shops[$group]['warehouses'][$warehouse] ?? 0) + $units;
             }
         }
-        if ($pickup && count($shops) !== count($pickupLocations)) {
+        if (!$mixed && array_diff_key($pickupLocations, $requiredPickupLocations)) {
             throw new RuleViolation('自提门店选择与当前购物车不符，请刷新。');
+        }
+        if ($mixed) {
+            $pickupLocations = $requiredPickupLocations;
         }
         $offer = $buyer === null ? ['promotion' => null, 'prices' => [], 'parts' => []]
             : $this->pricePromotion($buyer, $items, $coupon, $lock);
@@ -614,23 +637,24 @@ final class Commerce
             $net = $item['unit_price'] * $item['quantity'] - $item['discount'];
             $goods[$id] = $net;
             $item['commission'] = intdiv($net * $item['fee_bps'], 10_000);
-            $shops[$item['shop']]['total'] += $net;
+            $shops[$item['fulfillment_group'] ?? $item['shop']]['total'] += $net;
         }
         unset($item);
-        if (!$pickup) {
-            foreach ($shops as $shopId => &$shop) {
+        foreach ($shops as $group => &$shop) {
+            if (!isset($shop['pickup'])) {
+                $shopId = $shop['shop_id'] ?? $group;
                 $shop = array_replace($shop, $this->deliveryFreight($shopId, $shop['total'], $shop['warehouses'], $lock));
                 $shop['total'] += $shop['shipping'];
             }
-            unset($shop);
         }
+        unset($shop);
         $loyalty = $buyer === null ? null : $this->loyaltyQuote($buyer, $points, $goods, $lock);
         if ($loyalty !== null) {
             foreach ($loyalty['parts'] as $id => $spent) {
                 $earned = intdiv(($goods[$id] - $spent) * $loyalty['rate'], 100);
                 $items[$id]['points_spent'] = $spent;
                 $items[$id]['points_earned'] = $earned;
-                $shops[$items[$id]['shop']]['total'] -= $spent;
+                $shops[$items[$id]['fulfillment_group'] ?? $items[$id]['shop']]['total'] -= $spent;
                 $loyalty['earned'] += $earned;
             }
             unset($loyalty['rate'], $loyalty['parts']);
@@ -643,7 +667,7 @@ final class Commerce
             'items' => $items, 'shops' => $shops, 'subtotal' => $subtotal,
             'member_savings' => $memberSavings, 'discount' => $discount, 'shipping' => $shipping,
             'total' => $subtotal - $discount - $points + $shipping,
-        ] + ($loyalty === null ? [] : ['loyalty' => $loyalty]);
+        ] + ($loyalty === null ? [] : ['loyalty' => $loyalty]) + ($mixed ? ['fulfillment' => $fulfillment] : []);
     }
 
     public function quote(
@@ -657,16 +681,17 @@ final class Commerce
 
     public function quoteCart(
         int $buyer, string $channel, string $destination, ?int $coupon = null, array $pickupLocations = [], int $points = 0,
+        array $fulfillment = [],
     ): array
     {
         $this->actor($buyer, 'buyer');
-        return $this->transaction(function () use ($buyer, $channel, $destination, $coupon, $pickupLocations, $points): array {
+        return $this->transaction(function () use ($buyer, $channel, $destination, $coupon, $pickupLocations, $points, $fulfillment): array {
             $this->lockCart($buyer);
             [$cart, $revisions, $preorders] = $this->selectedCart($buyer);
             if (!$cart) {
                 throw new RuleViolation('请先勾选要结算的商品。');
             }
-            $snapshot = $this->priceCart($buyer, $cart, $channel, $destination, $coupon, false, $pickupLocations, $preorders, $points);
+            $snapshot = $this->priceCart($buyer, $cart, $channel, $destination, $coupon, false, $pickupLocations, $preorders, $points, $fulfillment);
             $snapshot['cart_revisions'] = $revisions;
             return $this->recordQuote($buyer, $snapshot);
         });
@@ -694,7 +719,7 @@ final class Commerce
     private function placeQuote(int $buyer, string $token, bool $requireCartQuote, bool $refresh): int|array
     {
         $this->actor($buyer, 'buyer');
-        return $this->transaction(function () use ($buyer, $token, $requireCartQuote, $refresh): int|array {
+        $result = $this->transaction(function () use ($buyer, $token, $requireCartQuote, $refresh): int|array|RuleViolation {
             $this->lockCart($buyer);
             $quote = $this->one('SELECT *, expires_at <= UTC_TIMESTAMP() AS expired
                 FROM quotes WHERE token=? AND buyer_id=? FOR UPDATE', [$token, $buyer]);
@@ -704,7 +729,7 @@ final class Commerce
             if ($quote['order_id']) {
                 return (int) $quote['order_id'];
             }
-            if ($quote['expired']) {
+            if ($quote['expired'] && !$refresh) {
                 throw new RuleViolation('报价已过期，请重新报价。');
             }
             $snapshot = json_decode($quote['snapshot'], true, flags: JSON_THROW_ON_ERROR);
@@ -725,7 +750,7 @@ final class Commerce
                     throw new RuleViolation('购物车内容已变化，请重新计算费用。');
                 }
             }
-            $shopIds = array_keys($snapshot['shops']);
+            $shopIds = $snapshot['channel'] === 'mixed' ? array_unique(array_column($snapshot['shops'], 'shop_id')) : array_keys($snapshot['shops']);
             sort($shopIds, SORT_NUMERIC);
             // Match catalog edits and shop suspension: lock shops before inventory.
             foreach ($shopIds as $shop) {
@@ -734,11 +759,21 @@ final class Commerce
                     throw new RuleViolation('购物车内有店铺暂停营业，请更新购物车。');
                 }
             }
-            $current = $this->priceCart($buyer, $snapshot['cart'], $snapshot['channel'], $snapshot['destination'],
-                $snapshot['coupon'] ?? null, true, $snapshot['pickup_locations'], $snapshot['preorders'], $snapshot['loyalty']['spent'] ?? 0);
+            try {
+                $current = $this->priceCart($buyer, $snapshot['cart'], $snapshot['channel'], $snapshot['destination'],
+                    $snapshot['coupon'] ?? null, true, $snapshot['pickup_locations'], $snapshot['preorders'],
+                    $snapshot['loyalty']['spent'] ?? 0, $snapshot['fulfillment'] ?? []);
+            } catch (RuleViolation $error) {
+                if ($snapshot['channel'] !== 'mixed') {
+                    throw $error;
+                }
+                $this->query('UPDATE quotes SET expires_at=UTC_TIMESTAMP() WHERE token=? AND expires_at>UTC_TIMESTAMP()', [$token]);
+                return $error;
+            }
             // MySQL JSON normalizes object key order.
-            if ($snapshot != $current) {
+            if ($quote['expired'] || $snapshot != $current) {
                 if ($refresh) {
+                    $this->query('UPDATE quotes SET expires_at=UTC_TIMESTAMP() WHERE token=? AND expires_at>UTC_TIMESTAMP()', [$token]);
                     $current['cart_revisions'] = $cartRevisions;
                     return $this->recordQuote($buyer, $current) + ['previous' => $snapshot];
                 }
@@ -758,6 +793,10 @@ final class Commerce
             }
             return $order;
         });
+        if ($result instanceof RuleViolation) {
+            throw $result;
+        }
+        return $result;
     }
 
     // The calling transaction owns the shop, product and allocation locks.
@@ -776,22 +815,24 @@ final class Commerce
             $this->query('UPDATE coupon_claims SET order_id=? WHERE buyer_id=? AND promotion_id=?', [$order, $buyer, $current['coupon']]);
         }
         $merchantOrders = [];
-        foreach ($current['shops'] as $shop => $totals) {
-            $merchantOrders[$shop] = $this->insert('INSERT INTO merchant_orders
-                (order_id,shop_id,total,shipping,placed_at,freight_policy_revision_id)
-                SELECT id,?,?,?,created_at,? FROM orders WHERE id=?',
-                [$shop, $totals['total'], $totals['shipping'], $totals['freight_policy_revision_id'] ?? null, $order]);
+        foreach ($current['shops'] as $group => $totals) {
+            $shop = $totals['shop_id'] ?? $group;
+            $mode = $totals['channel'] ?? $current['channel'];
+            $merchantOrders[$group] = $this->insert('INSERT INTO merchant_orders
+                (order_id,shop_id,total,shipping,placed_at,freight_policy_revision_id,fulfillment_channel)
+                SELECT id,?,?,?,created_at,?,? FROM orders WHERE id=?',
+                [$shop, $totals['total'], $totals['shipping'], $totals['freight_policy_revision_id'] ?? null, $mode, $order]);
             if (isset($totals['pickup'])) {
                 $location = $totals['pickup'];
                 $this->query('INSERT INTO order_pickups (merchant_order_id,pickup_location_id,location_name,location_address)
-                    VALUES (?,?,?,?)', [$merchantOrders[$shop], $location['id'], $location['name'], $location['address']]);
+                    VALUES (?,?,?,?)', [$merchantOrders[$group], $location['id'], $location['name'], $location['address']]);
             }
         }
         foreach ($current['items'] as $product => $item) {
             $line = $this->insert('INSERT INTO order_items
                 (merchant_order_id,product_id,sku,name,quantity,unit_price,discount,commission,product_release_id,list_price,
                  points_spent,points_earned) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-                [$merchantOrders[$item['shop']], $product, $item['sku'], $item['name'], $item['quantity'],
+                [$merchantOrders[$item['fulfillment_group'] ?? $item['shop']], $product, $item['sku'], $item['name'], $item['quantity'],
                     $item['unit_price'], $item['discount'], $item['commission'], $item['release_id'], $item['list_price'],
                     $item['points_spent'] ?? 0, $item['points_earned'] ?? 0]);
             if (isset($item['preorder'])) {

@@ -185,6 +185,7 @@ $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT
 </section>
 <?php endif; ?>
 <?php if ($role === 'admin'): ?>
+    <?php require __DIR__ . '/storefront_review.php'; ?>
     <?php require __DIR__ . '/catalog_review.php'; ?>
     <?php require __DIR__ . '/promotion_admin.php'; ?>
     <section class="panel" id="audit">

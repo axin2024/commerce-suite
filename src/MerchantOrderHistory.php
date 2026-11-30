@@ -36,7 +36,7 @@ trait MerchantOrderHistory
             array_push($params, $match[1], $match[1], (int) $match[2]);
         }
         $limit = self::ORDER_HISTORY_PAGE_SIZE;
-        $rows = $this->rows('SELECT m.id,m.order_id,m.placed_at,m.status,m.total,m.shipping,m.freight_policy_revision_id,o.channel,
+        $rows = $this->rows('SELECT m.id,m.order_id,m.placed_at,m.status,m.total,m.shipping,m.freight_policy_revision_id,m.fulfillment_channel AS channel,
             c.code AS source_channel,co.reference AS source_reference
             FROM merchant_orders m JOIN orders o ON o.id=m.order_id
             LEFT JOIN channel_orders co ON co.order_id=m.order_id

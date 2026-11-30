@@ -12,21 +12,31 @@
 <?php else:
     $p = $catalogProduct;
     $photo = catalogDemoPhoto($p);
+    $gallery = $app->releaseMedia((int) $p['release_id']);
     $available = max(0, (int) $p['stock'] - (int) $p['reserved']);
     $variants = $p['family_id'] === null ? [] : $app->catalogVariants((int) $p['shop_id'], (int) $p['family_id']);
     $channelFilter = '';
     $batches = $app->catalogPreorders([$p['id']], $channelFilter);
     ?>
     <section class="product-detail" aria-labelledby="product-title">
+        <div>
         <div class="product-detail-media">
-            <?php if ($photo): ?>
+            <?php if ($gallery): $cover = $gallery[0]; ?>
+                <img src="<?= e(storefrontMediaUrl((int) $cover['id'])) ?>" width="<?= e($cover['width']) ?>" height="<?= e($cover['height']) ?>" alt="<?= e($cover['alt']) ?>" fetchpriority="high">
+            <?php elseif ($photo): ?>
                 <img src="/images/<?= e($photo) ?>-720.webp" width="720" height="540" alt="<?= e($p['name']) ?>" fetchpriority="high">
             <?php else: ?>
                 <span><?= e($p['category_name'] ?: '商品') ?></span>
             <?php endif; ?>
         </div>
+        <?php if (count($gallery) > 1): ?><ul class="storefront-assets" aria-label="商品图库">
+            <?php foreach ($gallery as $asset): ?><li><a href="<?= e(storefrontMediaUrl((int) $asset['id'])) ?>">
+                <img src="<?= e(storefrontMediaUrl((int) $asset['id'])) ?>" width="120" height="90" alt="<?= e($asset['alt']) ?>" loading="lazy">
+            </a></li><?php endforeach; ?>
+        </ul><?php endif; ?>
+        </div>
         <div class="product-detail-info">
-            <p class="product-shop"><?= e($p['shop_name']) ?></p>
+            <p class="product-shop"><?php if ($p['storefront_slug']): ?><a href="<?= e(storefrontUrl($p['storefront_slug'])) ?>"><?= e($p['storefront_title']) ?></a><?php else: ?><?= e($p['shop_name']) ?><?php endif; ?></p>
             <h1 id="product-title"><?= e($p['name']) ?></h1>
             <div class="product-price"><strong><?= cash($p['price']) ?></strong><span><?= $available ? '可售 ' . $available . ' 件' : '现货售罄' ?></span></div>
             <?php if (count($variants) > 1): ?>

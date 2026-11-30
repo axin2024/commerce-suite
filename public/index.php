@@ -36,6 +36,41 @@ function number(string $key, int $min = 1, int $max = PHP_INT_MAX): int
     return $value;
 }
 
+function storefrontIds(mixed $raw, int $limit): array
+{
+    if (!is_array($raw) || count($raw) > $limit) {
+        throw new RuleViolation('提交的素材或分组选择无效。');
+    }
+    $ids = [];
+    foreach ($raw as $value) {
+        if ($value === '') {
+            continue;
+        }
+        $number = is_string($value) ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
+        if ($number === false) {
+            throw new RuleViolation('提交的素材或商品编号无效。');
+        }
+        $ids[] = $number;
+    }
+    return $ids;
+}
+
+function storefrontFormSections(): array
+{
+    $values = $_POST['sections'] ?? [];
+    if (!is_array($values) || count($values) > 5) {
+        throw new RuleViolation('最多配置五个店内分组。');
+    }
+    $sections = [];
+    foreach ($values as $row) {
+        if (!is_array($row) || !is_string($row['name'] ?? null)) {
+            throw new RuleViolation('店内分组格式无效。');
+        }
+        $sections[] = ['name' => $row['name'], 'products' => storefrontIds($row['products'] ?? [], 12)];
+    }
+    return $sections;
+}
+
 function procurementAllocationAmounts(): array
 {
     $lines = $_POST['lines'] ?? [];
@@ -421,7 +456,7 @@ try {
                     $points = input('points') === '' ? 0 : number('points', 0, Commerce::MAX_POINTS_PER_ORDER);
                     $channel = input('channel');
                     $locations = [];
-                    if ($channel === 'store') {
+                    if ($channel === 'store' || $channel === 'mixed') {
                         $submitted = $_POST['pickup_locations'] ?? [];
                         if (!is_array($submitted) || count($submitted) > 30) {
                             throw new RuleViolation('自提门店选择无效。');
@@ -438,7 +473,11 @@ try {
                             $locations[$shop] = $location;
                         }
                     }
-                    $_SESSION['quote'] = $app->quoteCart($id, $channel, input('destination'), $coupon, $locations, $points);
+                    $fulfillment = $channel === 'mixed' ? ($_POST['fulfillment'] ?? []) : [];
+                    if (!is_array($fulfillment) || count($fulfillment) > 30) {
+                        throw new RuleViolation('商品履约方式无效。');
+                    }
+                    $_SESSION['quote'] = $app->quoteCart($id, $channel, input('destination'), $coupon, $locations, $points, $fulfillment);
                     break;
                 case 'place':
                     $next = 'cart';
@@ -516,11 +555,39 @@ try {
                     }
                     $app->setShopMemberEnabled($id, number('member'), $enabled === '1');
                     break;
+                case 'storefront_upload':
+                    $next = 'storefront_manage';
+                    $photo = $_FILES['storefront_photo'] ?? [];
+                    if (($photo['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($photo['tmp_name'] ?? null)
+                        || !is_uploaded_file($photo['tmp_name']) || ($photo['size'] ?? 0) > 2 * 1024 * 1024) {
+                        throw new RuleViolation('未能接收图片，请选择 2 MiB 内的有效文件。');
+                    }
+                    $content = file_get_contents($photo['tmp_name']);
+                    $app->uploadStorefrontMedia($id, $content === false ? '' : $content, input('alt'));
+                    break;
+                case 'storefront_save':
+                    $next = 'storefront_manage';
+                    $cover = input('cover_id') === '' ? null : number('cover_id');
+                    $app->saveStorefront($id, number('revision', 0), input('slug'), input('title'), input('description'), $cover,
+                        storefrontFormSections());
+                    break;
+                case 'storefront_submit':
+                    $next = 'storefront_manage';
+                    $app->submitStorefront($id, number('revision'));
+                    break;
+                case 'storefront_review':
+                    $decision = input('decision');
+                    if (!in_array($decision, ['approve', 'reject'], true)) {
+                        throw new RuleViolation('店面审核操作无效。');
+                    }
+                    $app->reviewStorefront($id, number('revision'), $decision === 'approve', input('reason'));
+                    break;
                 case 'sku_submit':
                     $app->submitSku($id, number('product', 0), input('sku'), input('name'), cents(),
                         number('stock', 0, 1_000_000_000), number('category'), input('family'), input('color'), input('size'),
                         input('delivery') === '1', input('pickup') === '1', number('revision', 0),
-                        input('member_price') === '' ? null : cents('member_price'));
+                        input('member_price') === '' ? null : cents('member_price'),
+                        isset($_POST['gallery']) ? storefrontIds($_POST['gallery'], 6) : null);
                     break;
                 case 'sku_stock':
                     $app->adjustStock($id, number('product'), number('stock', 0, 1_000_000_000), number('version', 0),
@@ -756,9 +823,33 @@ try {
         exit;
     }
     $page = is_string($_GET['page'] ?? null) ? $_GET['page'] : 'home';
+    $requestPath = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    $storeSlug = is_string($_GET['slug'] ?? null) ? $_GET['slug'] : '';
+    if (preg_match('~^/s/([a-z0-9-]{3,48})/?$~D', (string) $requestPath, $match)) {
+        $page = 'store';
+        $storeSlug = $match[1];
+    }
+    if ($page === 'store_media') {
+        $mediaId = filter_var($_GET['media'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $private = ($_GET['preview'] ?? '') === '1';
+        $media = $mediaId && (!$private || $id) ? $app->storefrontMedia($mediaId, $private ? $id : 0) : null;
+        if (!$media) {
+            http_response_code(404);
+            exit;
+        }
+        header('Content-Type: ' . $media['mime']);
+        header('Content-Length: ' . strlen($media['content']));
+        session_write_close();
+        if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+            echo $media['content'];
+        }
+        exit;
+    }
     $scope = [
         'home' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'product' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
+        'store' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
+        'storefront_manage' => ['merchant'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'cart' => ['guest', 'buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
         'shop_review' => ['admin'],
@@ -823,6 +914,7 @@ try {
         $page = 'home';
     } elseif (!in_array($role, $scope[$page], true)
         || ($page === 'merchant_orders' && !Commerce::canManage($user, 'fulfillment'))
+        || ($page === 'storefront_manage' && !Commerce::canManage($user, 'catalog'))
         || ($page === 'procurement' && $role === 'merchant' && !Commerce::canManage($user, 'catalog'))
         || ($page === 'sales_channels' && !Commerce::canManage($user, 'owner'))) {
         http_response_code(403);
@@ -832,6 +924,12 @@ try {
         $productId = filter_var($_GET['product'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $catalogProduct = $productId ? $app->catalogProduct($productId) : null;
         if (!$catalogProduct) {
+            http_response_code(404);
+        }
+    }
+    if ($page === 'store') {
+        $storefront = $app->publishedStorefront(substr($storeSlug, 0, 49));
+        if (!$storefront) {
             http_response_code(404);
         }
     }

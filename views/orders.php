@@ -25,7 +25,7 @@ if ($orders) {
 $fulfillment = ['web' => [], 'store' => []];
 foreach ($orders as $order) {
     foreach ($merchantOrdersByOrder[$order['id']] ?? [] as $merchantOrder) {
-        $fulfillment[$order['channel']][] = $merchantOrder;
+        $fulfillment[$merchantOrder['fulfillment_channel']][] = $merchantOrder;
     }
 }
 ?>
@@ -60,9 +60,11 @@ foreach ($orders as $order) {
             <h2>订单 #<?= e($order['id']) ?> <?= badge($order['status']) ?></h2>
             <strong class="amount"><?= cash($order['total']) ?></strong>
         </div>
-        <p class="muted"><?= $order['channel'] === 'web' ? '配送 · ' . e($order['destination']) : '门店自提' ?>
+        <p class="muted"><?= match ($order['channel']) {
+            'store' => '门店自提', 'mixed' => '配送与自提 · 配送地址 ' . e($order['destination']), default => '配送 · ' . e($order['destination']),
+        } ?>
             · <?= e($order['created_at']) ?> UTC</p>
-        <?php if ($order['channel'] === 'web'): ?><p class="muted">配送运费 <?= cash($order['shipping']) ?></p><?php endif; ?>
+        <?php if ($order['channel'] !== 'store'): ?><p class="muted">配送运费 <?= cash($order['shipping']) ?></p><?php endif; ?>
         <?php if ($order['promotion_name']): ?>
             <p class="muted"><?= e($order['promotion_name']) ?> · 优惠 <?= cash($order['discount']) ?></p>
         <?php endif; ?>
@@ -98,7 +100,7 @@ foreach ($orders as $order) {
                     <?= badge($merchantOrder['fulfillment_status']) ?></h3>
                     <strong><?= cash($merchantOrder['total']) ?></strong></div>
                 <?php if ($merchantOrder['tracking']): ?><p class="muted">履约单号 <?= e($merchantOrder['tracking']) ?></p><?php endif; ?>
-                <?php if ($order['channel'] === 'web'):
+                <?php if ($merchantOrder['fulfillment_channel'] === 'web'):
                     ?><p class="muted">子订单 #<?= e($merchantOrder['id']) ?> · 含运费 <?= cash($merchantOrder['shipping']) ?></p><?php
                     $parcels = $app->shipments((int) $merchantOrder['id']);
                     require __DIR__ . '/shipment_list.php';

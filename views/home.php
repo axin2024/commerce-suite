@@ -4,9 +4,10 @@ $search = is_string($_GET['q'] ?? null) && strlen($_GET['q']) <= 150 ? $_GET['q'
 $categoryFilter = filter_var($_GET['category'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 $channelFilter = in_array($_GET['channel'] ?? '', ['web', 'store'], true) ? $_GET['channel'] : '';
 $sort = in_array($_GET['sort'] ?? '', ['price-asc', 'price-desc'], true) ? $_GET['sort'] : '';
-$products = $app->catalog($search, $categoryFilter, $channelFilter, $sort);
+$advancedFilters = storefrontCatalogFilters();
+$products = $app->catalog($search, $categoryFilter, $channelFilter, $sort, $advancedFilters);
 $categories = $app->categories();
-$browseHome = $search === '' && $categoryFilter === null && $channelFilter === '' && $sort === '';
+$browseHome = $search === '' && $categoryFilter === null && $channelFilter === '' && $sort === '' && !$advancedFilters;
 $selectedVariant = filter_var($_GET['variant'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 $productGroups = [];
 foreach ($products as $product) {
@@ -15,6 +16,9 @@ foreach ($products as $product) {
 }
 $catalogFilters = array_filter(['q' => $search, 'category' => $categoryFilter, 'channel' => $channelFilter, 'sort' => $sort],
     static fn($value): bool => $value !== '' && $value !== null);
+foreach ($advancedFilters as $key => $value) {
+    $catalogFilters[$key] = $key === 'min' || $key === 'max' ? number_format($value / 100, 2, '.', '') : $value;
+}
 $categoryUrl = static function (?int $category) use ($catalogFilters): string {
     $query = http_build_query(array_replace($catalogFilters, ['category' => $category]), '', '&', PHP_QUERY_RFC3986);
     return '/' . ($query === '' ? '' : '?' . $query) . '#catalog';
@@ -91,6 +95,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
                 <option value="price-asc"<?= $sort === 'price-asc' ? ' selected' : '' ?>>价格从低到高</option>
                 <option value="price-desc"<?= $sort === 'price-desc' ? ' selected' : '' ?>>价格从高到低</option>
             </select>
+            <?php require __DIR__ . '/storefront_filters.php'; ?>
             <button>搜索</button>
             <?php if (!$browseHome): ?>
                 <a href="/#catalog">清除筛选</a>
@@ -105,7 +110,9 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
             $photo = catalogDemoPhoto($p); ?>
             <article class="product" id="catalog-<?= e($group) ?>" tabindex="-1">
                 <a class="product-link" href="<?= e(catalogProductUrl((int) $p['id'])) ?>" aria-labelledby="product-<?= e($p['id']) ?>">
-                    <?php if ($photo): ?>
+                    <?php if ($p['cover_media_id']): ?>
+                        <img class="product-image" src="<?= e(storefrontMediaUrl((int) $p['cover_media_id'])) ?>" width="360" height="270" alt="" loading="lazy" decoding="async">
+                    <?php elseif ($photo): ?>
                         <img class="product-image" src="/images/<?= e($photo) ?>-360.webp"
                              srcset="/images/<?= e($photo) ?>-360.webp 360w, /images/<?= e($photo) ?>-720.webp 720w"
                              sizes="(max-width: 36rem) 50vw, (max-width: 62rem) 33vw, 25vw"
@@ -114,7 +121,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
                         <span class="product-category" aria-hidden="true"><?= e($p['category_name'] ?: '商品') ?></span>
                     <?php endif; ?>
                     <div class="product-identity">
-                        <span class="product-shop"><?= e($p['shop_name']) ?></span>
+                        <span class="product-shop"><?= e($p['storefront_title'] ?? $p['shop_name']) ?></span>
                         <h3 id="product-<?= e($p['id']) ?>"><?= e($p['name']) ?></h3>
                     </div>
                 </a>

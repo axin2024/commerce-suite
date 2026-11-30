@@ -171,7 +171,7 @@ trait ShippingOperations
     {
         $this->one('SELECT id FROM shops WHERE id=? FOR UPDATE', [$shop]);
         $row = $this->one("SELECT m.* FROM merchant_orders m JOIN orders o ON o.id=m.order_id
-            WHERE m.id=? AND m.shop_id=? AND o.channel='web' FOR UPDATE", [$order, $shop]);
+            WHERE m.id=? AND m.shop_id=? AND m.fulfillment_channel='web' FOR UPDATE", [$order, $shop]);
         if (!$row) {
             throw new RuleViolation('配送订单不存在或无权操作。');
         }

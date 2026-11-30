@@ -33,7 +33,7 @@ trait CatalogOperations
     public function submitSku(
         int $merchant, int $product, string $sku, string $name, int $price, int $stock,
         int $category, string $family, string $color, string $size, bool $delivery, bool $pickup, int $baseRevision = 0,
-        ?int $memberPrice = null,
+        ?int $memberPrice = null, ?array $media = null,
     ): int {
         $sku = trim($sku);
         $name = trim($name);
@@ -43,13 +43,17 @@ trait CatalogOperations
         if (!preg_match('/^[a-z0-9_-]{1,64}$/iD', $sku) || $name === '' || strlen($name) > 160
             || $family === '' || strlen($family) > 160 || strlen($color) > 40 || strlen($size) > 40
             || $price < 1 || $price > 100_000_000 || $stock < 0 || $stock > 1_000_000_000 || (!$delivery && !$pickup)
-            || ($memberPrice !== null && ($memberPrice < 1 || $memberPrice > $price))) {
+            || ($memberPrice !== null && ($memberPrice < 1 || $memberPrice > $price))
+            || ($media !== null && (count($media) > 6 || count(array_unique($media, SORT_REGULAR)) !== count($media)))) {
             throw new RuleViolation('请检查 SKU、名称、规格、售价、库存和销售渠道。');
         }
         try {
             return $this->transaction(function () use ($merchant, $product, $sku, $name, $price, $stock, $category,
-                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice): int {
+                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice, $media): int {
                 $shop = $this->lockMerchantCatalog($merchant);
+                if ($media !== null) {
+                    $this->requireOwnedMedia($shop, $media);
+                }
                 if (!$this->one('SELECT id FROM product_categories WHERE id=?', [$category])) {
                     throw new RuleViolation('请选择有效的商品分类。');
                 }
@@ -67,6 +71,9 @@ trait CatalogOperations
                         $this->audit($merchant, 'catalog.release_withdrawn', $baseRevision, ['product_id' => $product]);
                     }
                 } else {
+                    if ($baseRevision !== 0) {
+                        throw new RuleViolation('新商品不能引用已有商品版本。');
+                    }
                     $product = $this->insert('INSERT INTO products (shop_id,sku,name,price,stock) VALUES (?,?,?,?,?)',
                         [$shop, $sku, $name, $price, $stock]);
                     $this->query('INSERT INTO warehouse_stock (product_id,warehouse_id,stock) VALUES (?,?,?)',
@@ -78,6 +85,14 @@ trait CatalogOperations
                     (product_id,family_id,category_id,name,price,color,size,delivery,pickup,state,submitted_by,member_price)
                     VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)",
                     [$product, $familyId, $category, $name, $price, $color, $size, (int) $delivery, (int) $pickup, $merchant, $memberPrice]);
+                if ($media === null && $baseRevision) {
+                    $this->query('INSERT INTO product_release_media (release_id,position,media_id)
+                        SELECT ?,position,media_id FROM product_release_media WHERE release_id=?', [$id, $baseRevision]);
+                }
+                foreach (array_values($media ?? []) as $position => $mediaId) {
+                    $this->query('INSERT INTO product_release_media (release_id,position,media_id) VALUES (?,?,?)',
+                        [$id, $position + 1, $mediaId]);
+                }
                 $this->audit($merchant, 'catalog.release_submitted', $id, ['product_id' => $product]);
                 return $id;
             });
@@ -170,15 +185,15 @@ trait CatalogOperations
             LEFT JOIN product_families f ON f.id=r.family_id WHERE p.shop_id=? ORDER BY p.id DESC LIMIT 100", [$actor['shop_id']]);
     }
 
-    public function catalog(string $search = '', ?int $category = null, string $channel = '', string $sort = ''): array
+    public function catalog(string $search = '', ?int $category = null, string $channel = '', string $sort = '', array $filters = []): array
     {
-        $pattern = '%' . strtr(trim($search), ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
         $where = [];
         $args = [];
-        if ($search !== '') {
+        foreach (preg_split('/\s+/u', trim($search), 8, PREG_SPLIT_NO_EMPTY) ?: [] as $term) {
+            $pattern = '%' . strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
             $where[] = "(p.name LIKE ? ESCAPE '!' OR p.sku LIKE ? ESCAPE '!' OR f.name LIKE ? ESCAPE '!'
-                OR r.color LIKE ? ESCAPE '!' OR r.size LIKE ? ESCAPE '!')";
-            $args = array_fill(0, 5, $pattern);
+                OR r.color LIKE ? ESCAPE '!' OR r.size LIKE ? ESCAPE '!' OR s.name LIKE ? ESCAPE '!' OR sr.title LIKE ? ESCAPE '!')";
+            array_push($args, ...array_fill(0, 7, $pattern));
         }
         if ($category !== null) {
             $where[] = 'r.category_id=?';
@@ -186,6 +201,21 @@ trait CatalogOperations
         }
         if ($channel === 'web' || $channel === 'store') {
             $where[] = $channel === 'web' ? 'r.delivery=1' : 'r.pickup=1';
+        }
+        foreach (['shop' => 'p.shop_id=?', 'min' => 'p.price>=?', 'max' => 'p.price<=?'] as $field => $predicate) {
+            if (isset($filters[$field])) {
+                $where[] = $predicate;
+                $args[] = $filters[$field];
+            }
+        }
+        if (!empty($filters['available'])) {
+            $where[] = 'p.stock>p.reserved';
+        }
+        if (isset($filters['pickup_location'])) {
+            $where[] = 'r.pickup=1 AND EXISTS (SELECT 1 FROM pickup_locations pl JOIN warehouse_stock ws
+                ON ws.warehouse_id=pl.warehouse_id AND ws.product_id=p.id
+                WHERE pl.id=? AND pl.shop_id=p.shop_id AND pl.enabled=1 AND ws.stock>ws.reserved)';
+            $args[] = $filters['pickup_location'];
         }
         return $this->visibleCatalogProducts($where, $args, $sort);
     }
@@ -208,10 +238,14 @@ trait CatalogOperations
             'price-desc' => 'p.price DESC, p.id DESC',
             default => 'p.id DESC',
         };
-        return $this->rows("SELECT p.*,s.name AS shop_name,r.color,r.size,r.delivery,r.pickup,r.member_price,r.category_id,c.name AS category_name,
+        return $this->rows("SELECT p.*,s.name AS shop_name,sr.title AS storefront_title,sl.slug AS storefront_slug,
+            media.id AS cover_media_id,media.alt AS cover_media_alt,r.color,r.size,r.delivery,r.pickup,r.member_price,r.category_id,c.name AS category_name,
             f.id AS family_id, f.name AS family_name FROM products p JOIN shops s ON s.id=p.shop_id
             JOIN product_releases r ON r.id=p.release_id LEFT JOIN product_categories c ON c.id=r.category_id
             LEFT JOIN product_families f ON f.id=r.family_id
+            LEFT JOIN storefront_live sl ON sl.shop_id=p.shop_id LEFT JOIN storefront_revisions sr ON sr.id=sl.revision_id
+            LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
             WHERE " . implode(' AND ', $where) . " ORDER BY $order LIMIT 100", $args);
     }
 }

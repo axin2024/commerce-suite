@@ -3,10 +3,10 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $page === 'product' && $catalogProduct ? e($catalogProduct['name']) . ' · ' : '' ?>Commerce Suite · 全渠道电商</title>
+    <title><?= $page === 'product' && $catalogProduct ? e($catalogProduct['name']) . ' · ' : '' ?><?= $page === 'store' && $storefront ? e($storefront['title']) . ' · ' : '' ?>Commerce Suite · 全渠道电商</title>
     <link rel="stylesheet" href="/app.css">
 </head>
-<body<?= in_array($page, ['home', 'product', 'cart'], true) ? ' class="storefront"' : '' ?>>
+<body<?= in_array($page, ['home', 'product', 'cart', 'store'], true) ? ' class="storefront"' : '' ?>>
 <a class="skip-link" href="#main-content">跳至正文</a>
 <header class="top">
     <nav class="wrap" aria-label="主导航">
@@ -44,7 +44,7 @@
     <?php require __DIR__ . '/' . $page . '.php'; ?>
 </main>
 <footer class="wrap footer">Commerce Suite
-    <?php if (in_array($page, ['home', 'product', 'cart'], true)): ?>
+    <?php if (in_array($page, ['home', 'product', 'cart', 'store'], true)): ?>
         <a href="/?page=account">账户中心</a>
     <?php else: ?><span>PHP · MySQL · Apache-2.0</span><?php endif; ?>
 </footer>

@@ -21,7 +21,9 @@
                 <?php foreach ($shopLines as $line): ?>
                 <div class="cart-line">
                     <?php $photo = catalogDemoPhoto($line); ?>
-                    <?php if ($photo): ?>
+                    <?php if ($line['cover_media_id']): ?>
+                        <img class="cart-line-image" src="<?= e(storefrontMediaUrl((int) $line['cover_media_id'])) ?>" width="104" height="78" alt="" loading="lazy">
+                    <?php elseif ($photo): ?>
                         <img class="cart-line-image" src="/images/<?= e($photo) ?>-360.webp" width="104" height="78" alt="" loading="lazy">
                     <?php else: ?>
                         <span class="cart-line-image cart-line-placeholder" aria-hidden="true">商品</span>
@@ -97,9 +99,25 @@
             <label>履约方式<select name="channel">
                 <option value="web">快递配送</option>
                 <option value="store"<?= ($savedQuote['channel'] ?? '') === 'store' ? ' selected' : '' ?>>门店自提</option>
+                <?php if (count($selected) > 1): ?><option value="mixed"<?= ($savedQuote['channel'] ?? '') === 'mixed' ? ' selected' : '' ?>>配送与自提一起结算</option><?php endif; ?>
             </select></label>
-            <label>配送地址<input name="destination" value="<?= e(($savedQuote['channel'] ?? '') === 'web' ? $savedQuote['destination'] : '') ?>"
-                maxlength="80" placeholder="快递配送时填写"></label>
+            <label>配送地址<input name="destination" value="<?= e($savedQuote && $savedQuote['channel'] !== 'store' ? $savedQuote['destination'] : '') ?>"
+                maxlength="80" placeholder="配送商品使用此地址"></label>
+            <?php if (count($selected) > 1): ?><fieldset class="cart-line-fulfillment storefront-group">
+                <legend>逐件选择履约方式</legend>
+                <?php foreach ($selected as $line):
+                    $productId = $line['product_id'];
+                    $mode = $savedQuote['fulfillment'][$productId] ?? ($line['delivery'] ? 'web' : 'store'); ?>
+                    <label><?= e($line['name']) ?> · <?= e($line['sku']) ?>
+                        <select name="fulfillment[<?= e($productId) ?>]">
+                            <?php if ($line['delivery']): ?><option value="web"<?= $mode === 'web' ? ' selected' : '' ?>>快递配送</option><?php endif; ?>
+                            <?php if ($line['pickup']): ?><option value="store"<?= $mode === 'store' ? ' selected' : '' ?>>门店自提</option><?php endif; ?>
+                            <?php if (!$line['delivery'] && !$line['pickup']): ?><option value="">商品暂不可结算</option><?php endif; ?>
+                        </select>
+                    </label>
+                <?php endforeach; ?>
+                <p class="muted">请为含自提商品的店铺选择有货门店。</p>
+            </fieldset><?php endif; ?>
             <?php foreach (array_column($selected, 'shop_name', 'shop_id') as $shop => $name): ?>
                 <label><?= e($name) ?>自提门店
                     <select name="pickup_locations[<?= e($shop) ?>]">
@@ -191,12 +209,27 @@
                 <?php endif; ?>
                 <?php if (!empty($quote['shops'])): ?>
                     <div class="shop-costs">
-                        <h3>按店铺拆分</h3>
-                        <?php foreach ($quote['shops'] as $shopId => $shopQuote): ?>
+                        <?php $mixedQuote = $quote['channel'] === 'mixed'; ?>
+                        <h3><?= $mixedQuote ? '按店铺和履约方式拆分' : '按店铺拆分' ?></h3>
+                        <?php foreach ($quote['shops'] as $group => $shopQuote):
+                            $shopId = $shopQuote['shop_id'] ?? $group;
+                            $groupGoods = $groupDiscount = 0;
+                            if ($mixedQuote) {
+                                foreach ($quote['items'] as $quotedItem) {
+                                    if ($quotedItem['fulfillment_group'] === $group) {
+                                        $groupGoods += $quotedItem['unit_price'] * $quotedItem['quantity'];
+                                        $groupDiscount += $quotedItem['discount'];
+                                    }
+                                }
+                            } ?>
                             <div class="shop-cost">
-                                <strong><?= e($linesByShop[$shopId][0]['shop_name'] ?? "店铺 #$shopId") ?></strong>
+                                <strong><?= e($linesByShop[$shopId][0]['shop_name'] ?? "店铺 #$shopId") ?>
+                                    <?= $mixedQuote ? ($shopQuote['channel'] === 'web' ? ' · 配送' : ' · 自提') : '' ?></strong>
                                 <span><?= cash($shopQuote['total']) ?></span>
-                                <small>含运费 <?= cash($shopQuote['shipping']) ?></small>
+                                <small><?php if ($mixedQuote): ?>商品 <?= cash($groupGoods) ?> · 优惠 <?= cash($groupDiscount) ?> · <?php endif; ?>含运费 <?= cash($shopQuote['shipping']) ?></small>
+                                <?php if ($mixedQuote && $shopQuote['channel'] === 'store'): ?>
+                                    <small><?= e($shopQuote['pickup']['name']) ?> · <?= e($shopQuote['pickup']['address']) ?></small>
+                                <?php endif; ?>
                             </div>
                         <?php endforeach; ?>
                     </div>
