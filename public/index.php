@@ -758,6 +758,7 @@ try {
     $page = is_string($_GET['page'] ?? null) ? $_GET['page'] : 'home';
     $scope = [
         'home' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
+        'product' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'cart' => ['guest', 'buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
         'shop_review' => ['admin'],
@@ -826,6 +827,13 @@ try {
         || ($page === 'sales_channels' && !Commerce::canManage($user, 'owner'))) {
         http_response_code(403);
         $page = 'account';
+    }
+    if ($page === 'product') {
+        $productId = filter_var($_GET['product'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $catalogProduct = $productId ? $app->catalogProduct($productId) : null;
+        if (!$catalogProduct) {
+            http_response_code(404);
+        }
     }
     if ($page === 'shop_review') {
         $shopId = filter_var($_GET['shop'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);

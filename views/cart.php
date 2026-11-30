@@ -1,6 +1,7 @@
-<div class="heading"><h1>购物车</h1><a href="/">继续选购</a></div>
+<?php require_once __DIR__ . '/catalog_media.php'; ?>
+<div class="heading cart-heading"><h1>购物车</h1><a class="button secondary" href="/#catalog">继续选购</a></div>
 <?php if (!$cartLines): ?>
-    <p class="panel">购物车为空。</p>
+    <section class="panel store-empty"><h2>购物车为空</h2><a class="button" href="/#catalog">浏览商品</a></section>
 <?php else:
     $linesByShop = [];
     foreach ($cartLines as $line) {
@@ -18,10 +19,20 @@
             <section class="panel cart-shop" aria-labelledby="shop-<?= e($shopId) ?>">
                 <h3 id="shop-<?= e($shopId) ?>"><?= e($shopLines[0]['shop_name']) ?></h3>
                 <?php foreach ($shopLines as $line): ?>
-                <div class="record">
-                    <div><strong><?= e($line['name']) ?></strong>
-                        <div class="muted"><?= e($line['shop_name']) ?> · <?= e($line['sku']) ?>
-                            <?= e(trim((string) $line['color'] . ' ' . (string) $line['size'])) ?> · <?= cash($line['price']) ?></div>
+                <div class="cart-line">
+                    <?php $photo = catalogDemoPhoto($line); ?>
+                    <?php if ($photo): ?>
+                        <img class="cart-line-image" src="/images/<?= e($photo) ?>-360.webp" width="104" height="78" alt="" loading="lazy">
+                    <?php else: ?>
+                        <span class="cart-line-image cart-line-placeholder" aria-hidden="true">商品</span>
+                    <?php endif; ?>
+                    <div class="cart-line-detail">
+                        <?php if ($line['on_sale']): ?><a class="cart-line-title" href="<?= e(catalogProductUrl((int) $line['product_id'])) ?>"><?= e($line['name']) ?></a>
+                        <?php else: ?><strong><?= e($line['name']) ?></strong><?php endif; ?>
+                        <div class="muted"><?= e(implode(' · ', array_filter([$line['color'], $line['size'], $line['sku']]))) ?></div>
+                        <div class="cart-line-price"><strong><?= cash($line['price'] * $line['quantity']) ?></strong>
+                            <?php if ($line['quantity'] > 1): ?><small>单件 <?= cash($line['price']) ?></small><?php endif; ?>
+                        </div>
                         <?php if (!empty($line['preorder_code'])): ?>
                             <div class="muted">预售 <?= e($line['preorder_code']) ?> · 预计 <?= e($line['expected_on']) ?> 到货</div>
                             <?php $preorderStock = match ($line['preorder_state']) {
@@ -34,6 +45,7 @@
                             <div class="muted"><?= $line['on_sale'] ? (!empty($line['preorder_code']) ? '预售剩余额度不足' : '可用库存不足') : '暂停销售' ?></div>
                         <?php endif; ?>
                     </div>
+                    <div class="cart-line-controls">
                     <?php form('cart'); echo field('product', $line['product_id']); ?>
                     <?php if ($role === 'buyer'): ?>
                         <?= field('revision', $line['revision']) ?>
@@ -45,6 +57,7 @@
                         <button class="secondary" name="remove" value="1" formnovalidate>移除</button>
                     </div>
                     </form>
+                    </div>
                 </div>
                 <?php endforeach; ?>
             </section>
@@ -53,7 +66,10 @@
         <section class="panel checkout-panel" id="checkout" aria-labelledby="checkout-title">
             <h2 id="checkout-title">结算</h2>
             <?php if ($role === 'guest'): ?>
-                <p>登录后，购物车会合并到买家账号。账号中已有的商品保留原数量和勾选状态。</p>
+                <dl class="totals cart-guest-totals">
+                    <dt>商品小计</dt><dd><strong><?= cash($selectedSubtotal) ?></strong></dd>
+                </dl>
+                <p>登录后可选择履约方式并查看各店运费。购物车会合并到买家账号，账号已有商品保留原数量和勾选状态。</p>
                 <a class="button" href="/?page=account">登录或注册买家账号</a>
             <?php else: ?>
             <?php

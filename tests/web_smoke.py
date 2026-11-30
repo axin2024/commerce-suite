@@ -55,6 +55,13 @@ def verify_catalog_variants(catalog, red_id, blue_id, red_sku, blue_sku, evidenc
             page.goto(BASE + "/?page=cart")
             expect(page.get_by_text(blue_sku, exact=False)).to_be_visible()
             expect(page.get_by_text(red_sku, exact=False)).to_have_count(0)
+            page.goto(BASE + f"/?page=product&product={red_id}")
+            details = page.locator(".product-detail")
+            expect(details.locator(".product-price strong")).to_have_text("¥129.90")
+            details.get_by_role("link", name=blue_sku, exact=False).press("Enter")
+            expect(details.locator(".product-price strong")).to_have_text("¥149.90")
+            expect(details.locator('input[name="product"]')).to_have_value(blue_id)
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
             page.close()
         browser.close()
     print("FR-02 browser: the selected variant updates current price, available stock and the cart on desktop and phone.")
@@ -578,6 +585,12 @@ blocked = buyer.submit("/?page=cart", "place", token=extract(variant_quote, "tok
 assert not forms(blocked, "place")
 assert "商品已下架" in blocked
 assert "当前没有符合条件的商品" in buyer.load(listing)
+try:
+    buyer.load(f"/?page=product&product={variant_product}")
+    raise AssertionError("Unlisted product detail was publicly visible")
+except urllib.error.HTTPError as error:
+    assert error.code == 404
+    assert "商品暂不可购买" in error.read().decode("utf-8")
 print("Catalog web flow passed: category, variant, review, channel filter, unlisting, and stale checkout rejection.")
 
 if SHIPPING_SECRET:

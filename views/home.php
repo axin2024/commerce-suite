@@ -1,37 +1,36 @@
 <?php
+require_once __DIR__ . '/catalog_media.php';
 $search = is_string($_GET['q'] ?? null) && strlen($_GET['q']) <= 150 ? $_GET['q'] : '';
 $categoryFilter = filter_var($_GET['category'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 $channelFilter = in_array($_GET['channel'] ?? '', ['web', 'store'], true) ? $_GET['channel'] : '';
-$products = $app->catalog($search, $categoryFilter, $channelFilter);
+$sort = in_array($_GET['sort'] ?? '', ['price-asc', 'price-desc'], true) ? $_GET['sort'] : '';
+$products = $app->catalog($search, $categoryFilter, $channelFilter, $sort);
+$categories = $app->categories();
+$browseHome = $search === '' && $categoryFilter === null && $channelFilter === '' && $sort === '';
 $selectedVariant = filter_var($_GET['variant'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 $productGroups = [];
 foreach ($products as $product) {
     $group = $product['family_id'] === null ? 'sku-' . $product['id'] : 'family-' . $product['shop_id'] . '-' . $product['family_id'];
     $productGroups[$group][(int) $product['id']] = $product;
 }
-$catalogFilters = array_filter(['q' => $search, 'category' => $categoryFilter, 'channel' => $channelFilter],
+$catalogFilters = array_filter(['q' => $search, 'category' => $categoryFilter, 'channel' => $channelFilter, 'sort' => $sort],
     static fn($value): bool => $value !== '' && $value !== null);
+$categoryUrl = static function (?int $category) use ($catalogFilters): string {
+    $query = http_build_query(array_replace($catalogFilters, ['category' => $category]), '', '&', PHP_QUERY_RFC3986);
+    return '/' . ($query === '' ? '' : '?' . $query) . '#catalog';
+};
 $preorders = [];
 foreach ($app->catalogPreorders(array_column($products, 'id'), $channelFilter) as $batch) {
     $preorders[$batch['product_id']][] = $batch;
 }
 $offers = $app->promotionOffers();
 $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']), 'status', 'id') : [];
-$demoPhotos = demoEnabled() ? [
-    '北仓选物' => [
-        'NORTH-01' => ['north-01', '演示商品图：砖红帆布托特包'],
-        'NORTH-02' => ['north-02', '演示商品图：打开的烟灰色收纳盒'],
-    ],
-    '池畔工房' => [
-        'POND-01' => ['pond-01', '演示商品图：湖蓝色陶瓷杯'],
-        'POND-02' => ['pond-02', '演示商品图：自然原麻色餐垫'],
-    ],
-] : [];
 ?>
+<?php if ($browseHome): ?>
 <section class="hero" aria-labelledby="market-title">
     <div class="hero-copy">
         <h1 id="market-title">全渠道商城</h1>
-        <p>选购不同店铺的商品，统一下单付款。支持配送到家和门店自提。</p>
+        <p>选购家居、餐厨和随行用品。不同店铺的商品可以一次结算，支持配送到家和门店自提。</p>
         <a class="button" href="#catalog">浏览商品</a>
     </div>
     <div class="hero-picture">
@@ -40,16 +39,23 @@ $demoPhotos = demoEnabled() ? [
              sizes="(max-width: 36rem) 100vw, 50vw" width="1200" height="800" alt="" fetchpriority="high">
     </div>
 </section>
+<?php endif; ?>
+<nav class="category-nav" aria-label="购物分类">
+    <a href="<?= e($categoryUrl(null)) ?>"<?= $categoryFilter === null ? ' aria-current="true"' : '' ?>>全部商品</a>
+    <?php foreach ($categories as $category): ?>
+        <a href="<?= e($categoryUrl((int) $category['id'])) ?>"<?= $categoryFilter === (int) $category['id'] ? ' aria-current="true"' : '' ?>><?= e($category['name']) ?></a>
+    <?php endforeach; ?>
+</nav>
 <?php if ($offers): ?>
-<section class="panel">
-    <h2>跨店优惠</h2>
+<section class="catalog-offers" aria-labelledby="catalog-offers-title">
+    <h2 id="catalog-offers-title">跨店优惠</h2>
     <?php foreach ($offers as $offer): ?>
-        <div class="record">
+        <div class="catalog-offer">
             <div><strong><?= e($offer['name']) ?></strong>
                 <p class="muted"><?= e($offer['category_name'] ?? '全场') ?> · <?= e(promotionTerms($offer)) ?>
                     <?= $offer['stack_member_price'] ? ' · 可叠加会员价' : ' · 活动商品按标价计算门槛' ?></p>
             </div>
-            <?php if (!$offer['requires_claim']): ?><span>结算自动匹配</span>
+            <?php if (!$offer['requires_claim']): ?><span class="muted">结算自动匹配</span>
             <?php elseif (isset($claimed[$offer['id']])): ?><a href="/?page=account#coupons">已领取</a>
             <?php elseif ($role === 'buyer'):
                 form('claim_coupon'); echo field('promotion', $offer['id']); ?>
@@ -63,14 +69,15 @@ $demoPhotos = demoEnabled() ? [
 <section id="catalog" aria-labelledby="catalog-title">
     <div class="catalog-toolbar">
         <div>
-            <h2 id="catalog-title">商品目录</h2>
-            <p class="muted"><?= count($products) ?> 个可浏览的商品规格</p>
+            <?php if ($browseHome): ?><h2 id="catalog-title">商品目录</h2>
+            <?php else: ?><h1 id="catalog-title"><?= $search !== '' ? '搜索结果' : '商品目录' ?></h1><?php endif; ?>
+            <p class="muted"><?= count($productGroups) ?> 款商品<?= count($products) !== count($productGroups) ? ' · ' . count($products) . ' 种规格' : '' ?></p>
         </div>
-        <form class="search" method="get" action="/">
+        <form class="search" method="get" action="/#catalog" role="search">
             <input aria-label="搜索商品名称、规格或 SKU" name="q" value="<?= e($search) ?>" maxlength="100" placeholder="商品名称、规格或 SKU">
             <select aria-label="商品分类" name="category">
                 <option value="">全部分类</option>
-                <?php foreach ($app->categories() as $category): ?>
+                <?php foreach ($categories as $category): ?>
                     <option value="<?= e($category['id']) ?>"<?= $categoryFilter === (int) $category['id'] ? ' selected' : '' ?>><?= e($category['name']) ?></option>
                 <?php endforeach; ?>
             </select>
@@ -79,31 +86,41 @@ $demoPhotos = demoEnabled() ? [
                 <option value="web"<?= $channelFilter === 'web' ? ' selected' : '' ?>>配送</option>
                 <option value="store"<?= $channelFilter === 'store' ? ' selected' : '' ?>>门店自提</option>
             </select>
+            <select aria-label="商品排序" name="sort">
+                <option value="">默认排序</option>
+                <option value="price-asc"<?= $sort === 'price-asc' ? ' selected' : '' ?>>价格从低到高</option>
+                <option value="price-desc"<?= $sort === 'price-desc' ? ' selected' : '' ?>>价格从高到低</option>
+            </select>
             <button>搜索</button>
-            <?php if ($search !== '' || $categoryFilter !== null || $channelFilter !== ''): ?>
+            <?php if (!$browseHome): ?>
                 <a href="/#catalog">清除筛选</a>
             <?php endif; ?>
         </form>
     </div>
-    <?php if (!$products): ?><p class="panel">当前没有符合条件的商品。请尝试其它名称、分类或销售渠道。</p><?php endif; ?>
+    <?php if (!$products): ?><div class="panel store-empty"><h2>当前没有符合条件的商品</h2><p>试试其他关键词、分类或销售渠道。</p><a href="/#catalog">查看全部商品</a></div><?php endif; ?>
     <div class="product-grid">
         <?php foreach ($productGroups as $group => $variants):
             $p = $variants[$selectedVariant] ?? reset($variants);
-            $available = (int) $p['stock'] - (int) $p['reserved']; ?>
+            $available = max(0, (int) $p['stock'] - (int) $p['reserved']);
+            $photo = catalogDemoPhoto($p); ?>
             <article class="product" id="catalog-<?= e($group) ?>" tabindex="-1">
-                <?php $photo = $demoPhotos[$p['shop_name']][$p['sku']] ?? null; ?>
-                <?php if ($photo): ?>
-                    <img class="product-image" src="/images/<?= e($photo[0]) ?>-360.webp"
-                         srcset="/images/<?= e($photo[0]) ?>-360.webp 360w, /images/<?= e($photo[0]) ?>-720.webp 720w"
-                         sizes="(max-width: 36rem) 85vw, 320px"
-                         width="360" height="270" alt="<?= e($photo[1]) ?>" loading="lazy" decoding="async">
-                <?php else: ?>
-                    <div class="product-category"><?= e($p['category_name'] ?: '商品') ?></div>
-                <?php endif; ?>
-                <div class="product-meta"><span><?= e($p['shop_name']) ?></span><span class="sku"><?= e($p['sku']) ?></span></div>
-                <h3><?= e($p['name']) ?></h3>
-                <p class="muted"><?= e(implode(' · ', array_filter([$p['family_name'], $p['color'], $p['size']]))) ?></p>
-                <div class="product-price"><strong><?= cash($p['price']) ?></strong><span>可售 <?= max(0, $available) ?></span></div>
+                <a class="product-link" href="<?= e(catalogProductUrl((int) $p['id'])) ?>" aria-labelledby="product-<?= e($p['id']) ?>">
+                    <?php if ($photo): ?>
+                        <img class="product-image" src="/images/<?= e($photo) ?>-360.webp"
+                             srcset="/images/<?= e($photo) ?>-360.webp 360w, /images/<?= e($photo) ?>-720.webp 720w"
+                             sizes="(max-width: 36rem) 50vw, (max-width: 62rem) 33vw, 25vw"
+                             width="360" height="270" alt="" loading="lazy" decoding="async">
+                    <?php else: ?>
+                        <span class="product-category" aria-hidden="true"><?= e($p['category_name'] ?: '商品') ?></span>
+                    <?php endif; ?>
+                    <div class="product-identity">
+                        <span class="product-shop"><?= e($p['shop_name']) ?></span>
+                        <h3 id="product-<?= e($p['id']) ?>"><?= e($p['name']) ?></h3>
+                    </div>
+                </a>
+                <div class="product-content">
+                <p class="product-meta"><?= e(implode(' · ', array_filter([$p['color'], $p['size'], $p['sku']]))) ?></p>
+                <div class="product-price"><strong><?= cash($p['price']) ?></strong><span>可售 <?= $available ?></span></div>
                 <?php if (count($variants) > 1): ?>
                     <div class="catalog-variants" role="group" aria-label="选择规格">
                         <?php foreach ($variants as $variant):
@@ -119,37 +136,8 @@ $demoPhotos = demoEnabled() ? [
                     <?php if ($p['delivery']): ?><span>快递配送</span><?php endif; ?>
                     <?php if ($p['pickup']): ?><span>门店自提</span><?php endif; ?>
                 </div>
-                <?php if ($role === 'buyer' && $user['member_level'] === 'plus' && $p['member_price'] !== null): ?>
-                    <p>会员价 <strong><?= cash($p['member_price']) ?></strong></p>
-                <?php endif; ?>
-                <?php if (in_array($role, ['guest', 'buyer'], true) && $available > 0): ?>
-                    <?php form('cart'); echo field('product', $p['id']); ?>
-                    <div class="inline">
-                        <input type="number" name="quantity" min="1" max="<?= min(99, $available) ?>" value="<?= min($available, (int) ($cart[$p['id']] ?? 1)) ?>" aria-label="<?= e($p['name']) ?>的购买数量" required>
-                        <button><?= isset($cart[$p['id']]) ? '更新购物车' : '加入购物车' ?></button>
-                    </div>
-                    </form>
-                <?php endif; ?>
-                <?php foreach ($preorders[$p['id']] ?? [] as $batch): ?>
-                    <div class="inventory">
-                        <strong>预售 <?= e($batch['code']) ?></strong>
-                        <p class="muted">预计 <?= e($batch['expected_on']) ?> 到货</p>
-                        <?php $preorderStock = '待到货 · 预售剩余 ' . $batch['available'] . ' 件'; require __DIR__ . '/preorder_terms.php'; ?>
-                        <?php if ($batch['pickup_name'] && $channelFilter !== 'web'): ?>
-                            <p class="muted">可在<?= e($batch['pickup_name']) ?>自提</p>
-                        <?php endif; ?>
-                        <?php if ($role === 'buyer'):
-                            form('cart'); echo field('product', $p['id']), field('preorder_batch', $batch['id']); ?>
-                            <div class="inline">
-                                <input type="number" name="quantity" min="1" max="<?= min(99, $batch['available']) ?>" value="1"
-                                    aria-label="预售购买数量" required>
-                                <button class="secondary">选购此批次</button>
-                            </div></form>
-                        <?php elseif ($role === 'guest'): ?>
-                            <a class="button secondary" href="/?page=account">登录后预订</a>
-                        <?php endif; ?>
-                    </div>
-                <?php endforeach; ?>
+                <?php $batches = $preorders[$p['id']] ?? []; require __DIR__ . '/catalog_purchase.php'; ?>
+                </div>
             </article>
         <?php endforeach; ?>
     </div>

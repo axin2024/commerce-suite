@@ -47,13 +47,20 @@ try {
             }
             $bags = $app->createCategory($admin, '箱包');
             $home = $app->createCategory($admin, '家居');
+            $tableware = $app->createCategory($admin, '餐厨茶饮');
+            $desktop = $app->createCategory($admin, '桌面收纳');
             foreach ([
-                [$north, 'NORTH-01', '山形帆布托特包', 12000, 36, $bags, '山形帆布包', '砖红', 'M'],
-                [$pond, 'POND-01', '湖蓝陶瓷早餐杯', 8000, 24, $home, '池畔瓷器', '湖蓝', '300ml'],
-                [$north, 'NORTH-02', '烟灰折叠收纳盒', 6800, 12, $home, '折叠收纳盒', '烟灰', 'S'],
-                [$pond, 'POND-02', '手工亚麻餐垫', 5200, 18, $home, '亚麻餐垫', '原麻', 'M'],
-            ] as [$merchant, $sku, $name, $price, $stock, $category, $family, $color, $size]) {
-                $release = $app->submitSku($merchant, 0, $sku, $name, $price, $stock, $category, $family, $color, $size, true, true);
+                [$north, 'NORTH-01', '山形帆布托特包', 12000, 36, $bags, '山形帆布包', '砖红', 'M', true, true],
+                [$pond, 'POND-01', '湖蓝陶瓷早餐杯', 8000, 24, $home, '池畔瓷器', '湖蓝', '300ml', true, true],
+                [$north, 'NORTH-02', '烟灰折叠收纳盒', 6800, 12, $home, '折叠收纳盒', '烟灰', 'S', true, true],
+                [$pond, 'POND-02', '手工亚麻餐垫', 5200, 18, $home, '亚麻餐垫', '原麻', 'M', true, true],
+                [$north, 'NORTH-03', '橄榄绿随行保温瓶', 12900, 30, $tableware, '随行保温瓶', '橄榄绿', '500ml', true, true],
+                [$north, 'NORTH-04', '原木桌面托盘', 7800, 27, $desktop, '原木托盘', '浅橡木', 'M', true, false],
+                [$pond, 'POND-03', '奶油白手冲咖啡滤杯', 9600, 22, $tableware, '手冲咖啡滤杯', '奶油白', '1–2 人份', true, true],
+                [$pond, 'POND-04', '雾白棉麻盖毯', 16900, 15, $home, '棉麻盖毯', '雾白', 'M', false, true],
+            ] as [$merchant, $sku, $name, $price, $stock, $category, $family, $color, $size, $delivery, $pickup]) {
+                $release = $app->submitSku($merchant, 0, $sku, $name, $price, $stock, $category, $family, $color, $size,
+                    $delivery, $pickup);
                 $app->reviewSku($admin, $release, true);
             }
             $app->publishPromotion($admin, 'marketplace-opening', '跨店满 200 减 20', 20000, 2000, true, true, refundCoupon: true);

@@ -170,10 +170,10 @@ trait CatalogOperations
             LEFT JOIN product_families f ON f.id=r.family_id WHERE p.shop_id=? ORDER BY p.id DESC LIMIT 100", [$actor['shop_id']]);
     }
 
-    public function catalog(string $search = '', ?int $category = null, string $channel = ''): array
+    public function catalog(string $search = '', ?int $category = null, string $channel = '', string $sort = ''): array
     {
         $pattern = '%' . strtr(trim($search), ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
-        $where = ["p.status='active'", "s.status='active'"];
+        $where = [];
         $args = [];
         if ($search !== '') {
             $where[] = "(p.name LIKE ? ESCAPE '!' OR p.sku LIKE ? ESCAPE '!' OR f.name LIKE ? ESCAPE '!'
@@ -187,10 +187,31 @@ trait CatalogOperations
         if ($channel === 'web' || $channel === 'store') {
             $where[] = $channel === 'web' ? 'r.delivery=1' : 'r.pickup=1';
         }
-        return $this->rows("SELECT p.*,s.name AS shop_name,r.color,r.size,r.delivery,r.pickup,r.member_price,c.name AS category_name,
+        return $this->visibleCatalogProducts($where, $args, $sort);
+    }
+
+    public function catalogProduct(int $id): ?array
+    {
+        return $this->visibleCatalogProducts(['p.id=?'], [$id])[0] ?? null;
+    }
+
+    public function catalogVariants(int $shopId, int $familyId): array
+    {
+        return $this->visibleCatalogProducts(['p.shop_id=?', 'f.id=?'], [$shopId, $familyId]);
+    }
+
+    private function visibleCatalogProducts(array $where, array $args, string $sort = ''): array
+    {
+        array_unshift($where, "p.status='active'", "s.status='active'");
+        $order = match ($sort) {
+            'price-asc' => 'p.price, p.id DESC',
+            'price-desc' => 'p.price DESC, p.id DESC',
+            default => 'p.id DESC',
+        };
+        return $this->rows("SELECT p.*,s.name AS shop_name,r.color,r.size,r.delivery,r.pickup,r.member_price,r.category_id,c.name AS category_name,
             f.id AS family_id, f.name AS family_name FROM products p JOIN shops s ON s.id=p.shop_id
             JOIN product_releases r ON r.id=p.release_id LEFT JOIN product_categories c ON c.id=r.category_id
             LEFT JOIN product_families f ON f.id=r.family_id
-            WHERE " . implode(' AND ', $where) . ' ORDER BY p.id DESC LIMIT 100', $args);
+            WHERE " . implode(' AND ', $where) . " ORDER BY $order LIMIT 100", $args);
     }
 }

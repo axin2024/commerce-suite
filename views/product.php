@@ -1,0 +1,48 @@
+<?php require_once __DIR__ . '/catalog_media.php'; ?>
+<nav class="store-breadcrumb" aria-label="当前位置">
+    <a href="/#catalog">全部商品</a><span aria-hidden="true">/</span>
+    <?php if ($catalogProduct && $catalogProduct['category_id'] !== null): ?>
+        <a href="/?category=<?= e($catalogProduct['category_id']) ?>#catalog"><?= e($catalogProduct['category_name']) ?></a>
+        <span aria-hidden="true">/</span>
+    <?php endif; ?>
+    <span aria-current="page">商品详情</span>
+</nav>
+<?php if (!$catalogProduct): ?>
+    <section class="panel store-empty"><h1>商品暂不可购买</h1><a class="button" href="/#catalog">继续浏览商品</a></section>
+<?php else:
+    $p = $catalogProduct;
+    $photo = catalogDemoPhoto($p);
+    $available = max(0, (int) $p['stock'] - (int) $p['reserved']);
+    $variants = $p['family_id'] === null ? [] : $app->catalogVariants((int) $p['shop_id'], (int) $p['family_id']);
+    $channelFilter = '';
+    $batches = $app->catalogPreorders([$p['id']], $channelFilter);
+    ?>
+    <section class="product-detail" aria-labelledby="product-title">
+        <div class="product-detail-media">
+            <?php if ($photo): ?>
+                <img src="/images/<?= e($photo) ?>-720.webp" width="720" height="540" alt="<?= e($p['name']) ?>" fetchpriority="high">
+            <?php else: ?>
+                <span><?= e($p['category_name'] ?: '商品') ?></span>
+            <?php endif; ?>
+        </div>
+        <div class="product-detail-info">
+            <p class="product-shop"><?= e($p['shop_name']) ?></p>
+            <h1 id="product-title"><?= e($p['name']) ?></h1>
+            <div class="product-price"><strong><?= cash($p['price']) ?></strong><span><?= $available ? '可售 ' . $available . ' 件' : '现货售罄' ?></span></div>
+            <?php if (count($variants) > 1): ?>
+                <div class="catalog-variants" role="group" aria-label="选择规格">
+                    <?php foreach ($variants as $variant): ?>
+                        <a href="<?= e(catalogProductUrl((int) $variant['id'])) ?>"<?= $variant['id'] === $p['id'] ? ' aria-current="true"' : '' ?>><?= e(implode(' · ', array_filter([$variant['color'], $variant['size'], $variant['sku']]))) ?></a>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+            <dl class="product-facts">
+                <div><dt>商品编号</dt><dd><?= e($p['sku']) ?></dd></div>
+                <?php if ($p['color'] !== ''): ?><div><dt>颜色</dt><dd><?= e($p['color']) ?></dd></div><?php endif; ?>
+                <?php if ($p['size'] !== ''): ?><div><dt>规格</dt><dd><?= e($p['size']) ?></dd></div><?php endif; ?>
+                <div><dt>履约方式</dt><dd><?= e(implode(' · ', array_keys(array_filter(['快递配送' => $p['delivery'], '门店自提' => $p['pickup']])))) ?></dd></div>
+            </dl>
+            <?php require __DIR__ . '/catalog_purchase.php'; ?>
+        </div>
+    </section>
+<?php endif; ?>
