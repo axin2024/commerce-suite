@@ -38,7 +38,18 @@
         <div class="product-detail-info">
             <p class="product-shop"><?php if ($p['storefront_slug']): ?><a href="<?= e(storefrontUrl($p['storefront_slug'])) ?>"><?= e($p['storefront_title']) ?></a><?php else: ?><?= e($p['shop_name']) ?><?php endif; ?></p>
             <h1 id="product-title"><?= e($p['name']) ?></h1>
+            <?php if ($role === 'buyer' && $p['pickup'] && ($wishLocations = $app->catalogPickupLocations((int)$p['shop_id']))): ?>
+                <?php form('wish_save'); echo field('product', $p['id']); ?>
+                <label>收藏门店<select name="location"><?php foreach ($wishLocations as $wishLocation): ?>
+                    <option value="<?= e($wishLocation['id']) ?>"><?= e($wishLocation['name']) ?></option>
+                <?php endforeach; ?></select></label>
+                <label><input type="checkbox" name="notify" value="1"> 接收该门店的站内到货提醒</label>
+                <button class="secondary">加入心愿单</button></form>
+            <?php endif; ?>
             <div class="product-price"><strong><?= cash($p['price']) ?></strong><span><?= $available ? '可售 ' . $available . ' 件' : '现货售罄' ?></span></div>
+            <?php if ($p['pickup']): ?>
+                <p>有货自提门店 · <?= e(implode('、', array_column($app->availablePickupForProduct((int)$p['id']), 'name')) ?: '暂无') ?></p>
+            <?php endif; ?>
             <?php if (count($variants) > 1): ?>
                 <div class="catalog-variants" role="group" aria-label="选择规格">
                     <?php foreach ($variants as $variant): ?>

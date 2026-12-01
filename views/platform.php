@@ -14,6 +14,7 @@ $receiptId = filter_var($_GET['receipt'] ?? '', FILTER_VALIDATE_INT, ['options' 
 $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
 ?>
 <div class="heading"><h1>平台运营</h1></div>
+<?php if ($role === 'admin'): ?><p><a href="/?page=venues">会场编排与排期</a></p><?php endif; ?>
 <div class="tabs">
     <a href="#shops">店铺管理</a><a href="#ledger">结算分录</a><a href="/?page=settlements">结算单</a>
     <?php if ($role === 'admin'): ?><a href="#catalog-review">商品审核</a><a href="#marketing">会员与营销</a><?php endif; ?>

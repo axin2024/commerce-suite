@@ -30,7 +30,10 @@ foreach ($app->catalogPreorders(array_column($products, 'id'), $channelFilter) a
 $offers = $app->promotionOffers();
 $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']), 'status', 'id') : [];
 ?>
-<?php if ($browseHome): ?>
+<?php $venue = $browseHome ? $app->currentVenue() : null; ?>
+<?php if ($venue): ?>
+    <?php require __DIR__ . '/venue_shelves.php'; ?>
+<?php elseif ($browseHome): ?>
 <section class="hero" aria-labelledby="market-title">
     <div class="hero-copy">
         <h1 id="market-title">全渠道商城</h1>
@@ -103,6 +106,12 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
         </form>
     </div>
     <?php if (!$products): ?><div class="panel store-empty"><h2>当前没有符合条件的商品</h2><p>试试其他关键词、分类或销售渠道。</p><a href="/#catalog">查看全部商品</a></div><?php endif; ?>
+    <?php if ($products): ?>
+        <form id="compare-products" action="/" method="get">
+            <input type="hidden" name="page" value="compare">
+            <button class="secondary">对比勾选商品（最多三款）</button>
+        </form>
+    <?php endif; ?>
     <div class="product-grid">
         <?php foreach ($productGroups as $group => $variants):
             $p = $variants[$selectedVariant] ?? reset($variants);
@@ -126,6 +135,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
                     </div>
                 </a>
                 <div class="product-content">
+                <label><input type="checkbox" name="items[]" value="<?= e($p['id']) ?>" form="compare-products"> 对比此规格</label>
                 <p class="product-meta"><?= e(implode(' · ', array_filter([$p['color'], $p['size'], $p['sku']]))) ?></p>
                 <div class="product-price"><strong><?= cash($p['price']) ?></strong><span>可售 <?= $available ?></span></div>
                 <?php if (count($variants) > 1): ?>

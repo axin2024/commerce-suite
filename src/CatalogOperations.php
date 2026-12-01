@@ -189,6 +189,20 @@ trait CatalogOperations
     {
         $where = [];
         $args = [];
+        if (isset($filters['purpose'])) {
+            $venue = $this->currentVenue();
+            $matches = [];
+            foreach (json_decode($venue['sections'] ?? '[]', true, flags: JSON_THROW_ON_ERROR) as $shelf) {
+                if ($shelf['name'] === $filters['purpose']) {
+                    $matches = array_merge($matches, $shelf['products']);
+                }
+            }
+            if (!$matches) {
+                return [];
+            }
+            $where[] = 'p.id IN (' . implode(',', array_fill(0, count($matches), '?')) . ')';
+            $args = $matches;
+        }
         foreach (preg_split('/\s+/u', trim($search), 8, PREG_SPLIT_NO_EMPTY) ?: [] as $term) {
             $pattern = '%' . strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
             $where[] = "(p.name LIKE ? ESCAPE '!' OR p.sku LIKE ? ESCAPE '!' OR f.name LIKE ? ESCAPE '!'
@@ -202,7 +216,7 @@ trait CatalogOperations
         if ($channel === 'web' || $channel === 'store') {
             $where[] = $channel === 'web' ? 'r.delivery=1' : 'r.pickup=1';
         }
-        foreach (['shop' => 'p.shop_id=?', 'min' => 'p.price>=?', 'max' => 'p.price<=?'] as $field => $predicate) {
+        foreach (['shop' => 'p.shop_id=?', 'min' => 'p.price>=?', 'max' => 'p.price<=?', 'size' => 'r.size=?'] as $field => $predicate) {
             if (isset($filters[$field])) {
                 $where[] = $predicate;
                 $args[] = $filters[$field];
@@ -223,6 +237,16 @@ trait CatalogOperations
     public function catalogProduct(int $id): ?array
     {
         return $this->visibleCatalogProducts(['p.id=?'], [$id])[0] ?? null;
+    }
+
+    public function availablePickupForProduct(int $id): array
+    {
+        return $this->rows("SELECT l.id,l.name,l.address FROM products p
+            JOIN shops s ON s.id=p.shop_id AND s.status='active'
+            JOIN product_releases r ON r.id=p.release_id AND r.pickup=1
+            JOIN pickup_locations l ON l.shop_id=p.shop_id AND l.enabled=1
+            JOIN warehouse_stock w ON w.product_id=p.id AND w.warehouse_id=l.warehouse_id
+            WHERE p.id=? AND p.status='active' AND w.stock>w.reserved ORDER BY l.name,l.id", [$id]);
     }
 
     public function catalogVariants(int $shopId, int $familyId): array

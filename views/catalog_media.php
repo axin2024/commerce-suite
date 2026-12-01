@@ -30,6 +30,14 @@ function storefrontUrl(string $slug): string
 function storefrontCatalogFilters(): array
 {
     $filters = [];
+    $purpose = $_GET['purpose'] ?? '';
+    if (is_string($purpose) && trim($purpose) !== '' && strlen($purpose) <= 240) {
+        $filters['purpose'] = trim($purpose);
+    }
+    $size = $_GET['size'] ?? '';
+    if (is_string($size) && trim($size) !== '' && strlen($size) <= 100) {
+        $filters['size'] = trim($size);
+    }
     foreach (['shop', 'pickup_location'] as $key) {
         $value = filter_var($_GET[$key] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($value) {

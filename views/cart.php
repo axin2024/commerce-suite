@@ -235,7 +235,8 @@
                     </div>
                 <?php endif; ?>
                 <dl class="totals">
-                    <dt>商品标价小计</dt><dd><?= cash($quote['subtotal'] + ($quote['member_savings'] ?? 0)) ?></dd>
+                    <dt>商品标价小计</dt><dd><?= cash($quote['subtotal'] + ($quote['member_savings'] ?? 0) + ($quote['venue_savings'] ?? 0)) ?></dd>
+                    <?php if ($quote['venue_savings'] ?? 0): ?><dt>会场活动价优惠</dt><dd><?= cash(-$quote['venue_savings']) ?></dd><?php endif; ?>
                     <?php if ($quote['member_savings'] ?? 0): ?><dt>会员价优惠</dt><dd><?= cash(-$quote['member_savings']) ?></dd><?php endif; ?>
                     <?php if ($quote['discount']): ?><dt><?= e($quote['promotion']['name'] ?? '跨店优惠') ?></dt><dd><?= cash(-$quote['discount']) ?></dd><?php endif; ?>
                     <?php if (!empty($quote['loyalty']['spent'])): ?><dt>积分抵扣</dt><dd><?= cash(-$quote['loyalty']['spent']) ?></dd><?php endif; ?>

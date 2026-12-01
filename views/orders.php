@@ -126,7 +126,10 @@ foreach ($orders as $order) {
                 <?php endif; ?>
                 <?php foreach ($app->rows('SELECT i.*,r.color,r.size,b.code AS preorder_code,b.expected_on,b.received_at,op.state AS preorder_allocation,
                     (SELECT COALESCE(SUM(' . Commerce::OPEN_RETURN_QUANTITY . '),0) FROM refunds r WHERE r.item_id=i.id) AS pending_qty
+                    ,v.title AS venue_title,a.saving AS venue_saving,o.venue_id
                     FROM order_items i LEFT JOIN product_releases r ON r.id=i.product_release_id
+                    LEFT JOIN venue_order_allocations a ON a.item_id=i.id LEFT JOIN venue_offers o ON o.id=a.offer_id
+                    LEFT JOIN market_venues v ON v.id=o.venue_id
                     LEFT JOIN order_preorders op ON op.order_item_id=i.id LEFT JOIN preorder_batches b ON b.id=op.batch_id
                     WHERE i.merchant_order_id=? ORDER BY i.id', [$merchantOrder['id']]) as $item):
                     $remaining = (int) $item['quantity'] - (int) $item['refunded_quantity'] - (int) $item['pending_qty']; ?>
@@ -143,6 +146,7 @@ foreach ($orders as $order) {
                                     default => '已预订 · 等待到货',
                                 }; require __DIR__ . '/preorder_terms.php'; ?>
                             <?php endif; ?>
+                            <?php if ($item['venue_id']): ?><p><?= e($item['venue_title']) ?> #<?= e($item['venue_id']) ?> · 会场优惠 <?= cash($item['venue_saving']) ?></p><?php endif; ?>
                             <div class="muted">实付 <?= cash($item['quantity'] * $item['unit_price'] - $item['discount']) ?> · 已退 <?= e($item['refunded_quantity']) ?></div></div>
                         <?php if ($merchantOrder['status'] === 'fulfilled' && $remaining > 0): ?>
                             <details><summary>申请退货退款</summary>

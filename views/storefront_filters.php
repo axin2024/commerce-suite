@@ -6,6 +6,13 @@ $locationPicker = $app->catalogPickupLocations(isset($storefront) ? (int) $store
 <details class="storefront-filters"<?= $filterFields ? ' open' : '' ?>>
     <summary>更多筛选</summary>
     <div class="inputs">
+        <?php $purposeVenue = $app->currentVenue(); if ($purposeVenue): ?>
+        <label>选购用途<select name="purpose"><option value="">全部用途</option>
+            <?php foreach (array_unique(array_column(json_decode($purposeVenue['sections'], true, flags: JSON_THROW_ON_ERROR), 'name')) as $purposeName): ?>
+                <option value="<?= e($purposeName) ?>"<?= ($filterFields['purpose'] ?? '') === $purposeName ? ' selected' : '' ?>><?= e($purposeName) ?></option>
+            <?php endforeach; ?>
+        </select></label><?php endif; ?>
+        <label>尺码<input name="size" maxlength="40" value="<?= e($filterFields['size'] ?? '') ?>"></label>
         <?php if ($shopPicker): ?><label>店铺<select name="shop"><option value="">全部店铺</option>
             <?php foreach ($shopPicker as $shopOption): ?>
                 <option value="<?= e($shopOption['id']) ?>"<?= $shopOption['id'] === ($filterFields['shop'] ?? null) ? ' selected' : '' ?>><?= e($shopOption['name']) ?></option>

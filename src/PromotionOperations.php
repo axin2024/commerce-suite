@@ -234,7 +234,8 @@ trait PromotionOperations
         $charge = 0;
         foreach ($items as $id => $item) {
             $inScope = $campaign['category_id'] === null || (int) $campaign['category_id'] === $item['category_id'];
-            $prices[$id] = $inScope && !$campaign['stack_member_price'] ? $item['list_price'] : $item['unit_price'];
+            $prices[$id] = $inScope && !$campaign['stack_member_price'] && !isset($item['venue_offer'])
+                ? $item['list_price'] : $item['unit_price'];
             $weight = $prices[$id] * $item['quantity'];
             $charge += $weight;
             if ($inScope) {

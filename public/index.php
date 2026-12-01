@@ -555,6 +555,34 @@ try {
                     }
                     $app->setShopMemberEnabled($id, number('member'), $enabled === '1');
                     break;
+                case 'wish_save':
+                    $next = 'account';
+                    $app->saveWish($id, number('product'), number('location'), input('notify') === '1');
+                    break;
+                case 'wish_remove':
+                case 'wish_unsubscribe':
+                    $next = 'account';
+                    $app->removeWish($id, number('wish'), $action === 'wish_unsubscribe');
+                    break;
+                case 'venue_create':
+                    $next = 'venues';
+                    $venueId = $app->createVenue($id, input('title'), input('intro'), input('timezone'),
+                        input('starts_at'), input('ends_at'), number('cover_product'), storefrontFormSections());
+                    $nextParams = ['preview' => $venueId];
+                    break;
+                case 'venue_apply':
+                    $next = 'merchant';
+                    $app->applyVenueOffer($id, number('venue'), number('product'), cents(), number('quota'));
+                    break;
+                case 'venue_decide':
+                    $next = 'venues';
+                    if (!in_array(input('decision'), ['approve','reject'], true)) { throw new RuleViolation('审核决定无效。'); }
+                    $app->reviewVenueOffer($id, number('offer'), input('decision') === 'approve');
+                    break;
+                case 'venue_publish':
+                    $next = 'venues';
+                    $app->publishVenue($id, number('venue'));
+                    break;
                 case 'storefront_upload':
                     $next = 'storefront_manage';
                     $photo = $_FILES['storefront_photo'] ?? [];
@@ -848,8 +876,10 @@ try {
     $scope = [
         'home' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'product' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
+        'compare' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'store' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'storefront_manage' => ['merchant'],
+        'venues' => ['admin'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'cart' => ['guest', 'buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
         'shop_review' => ['admin'],

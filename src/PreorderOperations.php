@@ -121,6 +121,7 @@ trait PreorderOperations
                 [$row['product_id'], $row['warehouse_id'], $physical, $row['held'], $physical, $row['held']]);
             $this->query('UPDATE products SET stock=stock+?,reserved=reserved+?,version=version+1 WHERE id=?',
                 [$physical, $row['held'], $row['product_id']]);
+            $this->notifyRestock((int)$row['product_id'], (int)$row['warehouse_id'], $physical - (int)$row['held']);
             $this->query("UPDATE preorder_batches SET state='received',received_units=?,received_at=UTC_TIMESTAMP() WHERE id=?", [$units, $batch]);
             $this->audit($merchant, 'preorder.received', $batch,
                 ['units' => $units, 'paid' => (int) $row['sold'], 'held' => (int) $row['held'], 'available' => $physical - $row['held']]);

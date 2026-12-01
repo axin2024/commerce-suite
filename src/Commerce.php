@@ -25,6 +25,8 @@ require_once __DIR__ . '/CarrierAdapters.php';
 require_once __DIR__ . '/ReturnOperations.php';
 require_once __DIR__ . '/SettlementOperations.php';
 require_once __DIR__ . '/ChannelBillOperations.php';
+require_once __DIR__ . '/MarketVenues.php';
+require_once __DIR__ . '/MarketWishes.php';
 require_once __DIR__ . '/MerchantOrderHistory.php';
 require_once __DIR__ . '/FreightStrategies.php';
 require_once __DIR__ . '/FreightPolicyOperations.php';
@@ -37,6 +39,8 @@ final class Commerce
 {
     use CatalogOperations;
     use StorefrontOperations;
+    use MarketVenues;
+    use MarketWishes;
     use ProcurementOperations;
     use ProcurementPricing;
     use ProcurementTenders;
@@ -550,6 +554,7 @@ final class Commerce
         $member = $buyer === null ? null
             : $this->one('SELECT member_level FROM users WHERE id=?' . ($lock ? ' FOR SHARE' : ''), [$buyer]);
         $hasMemberPrice = ($member['member_level'] ?? null) === 'plus';
+        $activeVenue = $buyer === null ? null : $this->currentVenue();
         ksort($cart, SORT_NUMERIC);
         $items = $shops = $requiredPickupLocations = [];
         foreach ($cart as $id => $quantity) {
@@ -611,6 +616,13 @@ final class Commerce
             if ($batch) {
                 $items[$id]['preorder'] = $batch;
             }
+            if ($activeVenue && !$batch) {
+                $deal = $this->availableVenueOffer((int)$activeVenue['id'], $id, (int)$product['release_id'], $quantity, $lock);
+                if ($deal && (int)$deal['price'] < $items[$id]['unit_price']) {
+                    $items[$id]['venue_offer'] = $deal;
+                    $items[$id]['unit_price'] = (int)$deal['price'];
+                }
+            }
             if ($mixed) {
                 $items[$id]['fulfillment_group'] = $group;
             }
@@ -626,14 +638,19 @@ final class Commerce
         }
         $offer = $buyer === null ? ['promotion' => null, 'prices' => [], 'parts' => []]
             : $this->pricePromotion($buyer, $items, $coupon, $lock);
-        $subtotal = $memberSavings = 0;
+        $subtotal = $memberSavings = $venueSavings = 0;
         $discount = array_sum($offer['parts']);
         $goods = [];
         foreach ($items as $id => &$item) {
             $item['unit_price'] = $offer['prices'][$id] ?? $item['unit_price'];
             $item['discount'] = $offer['parts'][$id] ?? 0;
             $subtotal += $item['unit_price'] * $item['quantity'];
-            $memberSavings += ($item['list_price'] - $item['unit_price']) * $item['quantity'];
+            $saving = ($item['list_price'] - $item['unit_price']) * $item['quantity'];
+            if (isset($item['venue_offer'])) {
+                $venueSavings += $saving;
+            } else {
+                $memberSavings += $saving;
+            }
             $net = $item['unit_price'] * $item['quantity'] - $item['discount'];
             $goods[$id] = $net;
             $item['commission'] = intdiv($net * $item['fee_bps'], 10_000);
@@ -667,7 +684,8 @@ final class Commerce
             'items' => $items, 'shops' => $shops, 'subtotal' => $subtotal,
             'member_savings' => $memberSavings, 'discount' => $discount, 'shipping' => $shipping,
             'total' => $subtotal - $discount - $points + $shipping,
-        ] + ($loyalty === null ? [] : ['loyalty' => $loyalty]) + ($mixed ? ['fulfillment' => $fulfillment] : []);
+        ] + ($venueSavings ? ['venue_savings' => $venueSavings] : [])
+            + ($loyalty === null ? [] : ['loyalty' => $loyalty]) + ($mixed ? ['fulfillment' => $fulfillment] : []);
     }
 
     public function quote(
@@ -839,6 +857,14 @@ final class Commerce
                 $this->reservePreorder($line, $item['preorder']['id'], $item['quantity']);
             } else {
                 $this->reserveInventory($line, $product, $item['allocation']);
+            }
+            if (isset($item['venue_offer'])) {
+                $offerId = $item['venue_offer']['id'];
+                $updated = $this->query('UPDATE venue_offers SET used=used+? WHERE id=? AND quota-used>=?',
+                    [$item['quantity'],$offerId,$item['quantity']]);
+                if (!$updated->rowCount()) { throw new RuleViolation('活动名额已变化，请重新报价。'); }
+                $this->query('INSERT INTO venue_order_allocations (item_id,offer_id,quantity,saving) VALUES (?,?,?,?)',
+                    [$line,$offerId,$item['quantity'],($item['list_price']-$item['unit_price'])*$item['quantity']]);
             }
         }
         if ($loyalty !== null) {
@@ -1037,6 +1063,7 @@ final class Commerce
     private function closeUnpaidOrder(int $order, ?int $actor, bool $expired): void
     {
         $this->orderInventory($order, false);
+        $this->releaseVenueQuota($order);
         $this->query("UPDATE orders SET status='cancelled' WHERE id=?", [$order]);
         $this->query("UPDATE merchant_orders SET status='cancelled' WHERE order_id=?", [$order]);
         $this->query('UPDATE coupon_claims SET order_id=NULL WHERE order_id=? AND redeemed_at IS NULL', [$order]);

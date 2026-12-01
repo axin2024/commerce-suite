@@ -83,6 +83,7 @@ trait InventoryOperations
                 $this->query('INSERT INTO warehouse_stock (product_id,warehouse_id,stock) VALUES (?,?,?)', [$product, $location, $stock]);
             }
             $this->query('UPDATE products SET stock=?,version=version+1 WHERE id=?', [$total, $product]);
+            $this->notifyRestock($product, $location, $stock - $before);
             $this->audit($merchant, 'inventory.stock_adjusted', $product, ['warehouse_id' => $location, 'before' => $before, 'after' => $stock]);
         });
     }
@@ -147,6 +148,9 @@ trait InventoryOperations
                     [$held['quantity'], $consume ? $held['quantity'] : 0, $line['product_id'], $held['warehouse_id']]);
                 if ($updated->rowCount() !== 1) {
                     throw new LogicException('Warehouse inventory balance is missing.');
+                }
+                if (!$consume) {
+                    $this->notifyRestock((int)$line['product_id'], (int)$held['warehouse_id'], (int)$held['quantity']);
                 }
             }
             $this->query("UPDATE order_inventory_allocations SET state=? WHERE order_item_id=? AND state='held'",

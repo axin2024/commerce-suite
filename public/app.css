@@ -368,3 +368,6 @@ th { background: #eef1e8; color: var(--ink); }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; }
 }
+.comparison-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(13rem, 1fr); gap: 1rem; overflow-x: auto; }
+.comparison-grid .panel { min-width: 0; overflow-wrap: anywhere; }
+.comparison-grid select { max-width: 100%; }

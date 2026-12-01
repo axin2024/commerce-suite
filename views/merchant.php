@@ -9,12 +9,14 @@ $canSupport = $canOperate && Commerce::canManage($user, 'support');
 $canFinance = $canOperate && Commerce::canManage($user, 'finance');
 $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int) $user['id']) : [];
 ?>
+<?php if ($canCatalog): require __DIR__ . '/venue_enrollment.php'; endif; ?>
 <div class="heading"><h1><?= e($shop['name']) ?></h1><?= badge($shop['status']) ?></div>
 <p class="muted"><?= $shop['kind'] === 'platform' ? '平台自营' : '入驻商家' ?> ·
     <?= e(Commerce::STAFF_POSITIONS[$user['position']] ?? '店主') ?></p>
 <?php if (!$canOperate): ?><p class="panel">店铺通过平台审核后即可经营。</p><?php endif; ?>
 <?php if ($shop['status'] === 'suspended'): ?><p class="panel">店铺暂停接单，已接订单可继续履约和售后。</p><?php endif; ?>
 <div class="tabs">
+    <?php if ($canCatalog && $canOperate): ?><a href="#venue-enrollment">会场报名</a><?php endif; ?>
     <?php if ($isOwner): ?><a href="#business">入驻资料</a><a href="#staff">店铺成员</a><?php endif; ?>
     <?php if ($canCatalog): ?><a href="/?page=storefront_manage">店面与素材</a><a href="#products">商品库存</a><?php endif; ?>
     <?php if ($isOwner && $canOperate): ?>
