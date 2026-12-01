@@ -61,13 +61,18 @@ trait ExchangeOperations
             $cash = $credit['cash'];
             $unusedPoints = max(0,$points-$expectedPrice);
             $delta = max(0,$expectedPrice-$points)-$cash;
+            $provider = $line['provider'];
+            if ($provider === 'promotion' && $delta > 0) {
+                $provider = $this->paymentChannels->checkoutProvider ?? (demoEnabled() ? 'demo' : null);
+                if ($provider === null) { throw new RuleViolation('原单为零现金支付，请商家配置补款渠道。'); }
+            }
             $feeDelta = intdiv($expectedPrice*(int)$sku['commission_bps'],10000)-$credit['commission'];
             $id = $this->insert("INSERT INTO sale_exchanges (buyer_id,shop_id,item_id,replacement_id,release_id,warehouse_id,
                 return_address,request_key,token,original_credit,replacement_price,cash_delta,point_credit,point_restore,commission_delta,
                 provider,payment_reference,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'await_return')",
                 [$buyer,$line['shop_id'],$item,$replacement,$sku['release_id'],$warehouse,$address,$key,bin2hex(random_bytes(16)),
                  $cash+$points,$expectedPrice,$delta,$unusedPoints,$line['return_spent'] ? $unusedPoints : 0,$feeDelta,
-                 $line['provider'],$line['reference']]);
+                 $provider,$line['reference']]);
             $this->query('UPDATE products SET reserved=reserved+1,version=version+1 WHERE id=?', [$replacement]);
             $this->query('UPDATE warehouse_stock SET reserved=reserved+1 WHERE product_id=? AND warehouse_id=?', [$replacement,$warehouse]);
             $this->audit($buyer,'exchange.reserved',$id,['warehouse'=>$warehouse,'difference'=>$delta]);
@@ -206,6 +211,17 @@ trait ExchangeOperations
             $event['reference'] ?? '',$intent['currency'],$intent['amount']);
     }
 
+    public function recordSandboxExchange(array $event): array
+    {
+        if (!demoEnabled() || !in_array($event['type'] ?? null,['exchange_capture','exchange_refund'],true)
+            || !is_string($event['token'] ?? null) || !is_string($event['payment_reference'] ?? null)
+            || !is_string($event['reference'] ?? null) || !is_string($event['currency'] ?? null) || !is_int($event['amount'] ?? null)) {
+            throw new RuleViolation('沙箱差价回执格式无效。');
+        }
+        return $this->confirmExchangeTransfer('sandbox',$event['type'],$event['token'],$event['payment_reference'],
+            $event['reference'],$event['currency'],$event['amount']);
+    }
+
     private function confirmExchangeTransfer(string $provider, string $type, string $token, string $original,
         string $reference, string $currency, int $amount): array
     {
@@ -220,6 +236,10 @@ trait ExchangeOperations
                 throw new RuleViolation('渠道、原流水或差价不匹配。');
             }
             if ($row['state']==='await_payment') {
+                if ($type === 'exchange_refund') {
+                    $digest = hash('sha256',json_encode([$type,$token,$reference,$original,'CNY',$amount],JSON_THROW_ON_ERROR));
+                    $this->rememberExternalRefund($provider,$reference,$digest);
+                }
                 try {
                     $this->query("UPDATE sale_exchanges SET receipt_reference=?,state='ready' WHERE id=?", [$reference,$row['id']]);
                 } catch (PDOException $error) {

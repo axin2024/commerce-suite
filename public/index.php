@@ -138,12 +138,17 @@ function redirect(string $page, array $params = []): never
     exit;
 }
 
-function loginAs(array $user): void
+function loginAs(Commerce $app, array $user): void
 {
     $cart = $_SESSION['cart'] ?? [];
+    $visitor = $_SESSION['venue_visitor'] ?? null;
     session_regenerate_id(true);
     $_SESSION = ['user' => (int) $user['id'], 'csrf' => bin2hex(random_bytes(32)),
         'access_version' => $user['access_version'] ?? null];
+    if ($user['role'] === 'buyer' && $visitor !== null) {
+        $app->claimVenueVisits($visitor,(int)$user['id']);
+        $_SESSION['venue_visitor'] = $visitor;
+    }
     if ($user['role'] === 'buyer' && $cart) {
         $_SESSION['cart'] = $cart;
     }
@@ -214,6 +219,7 @@ try {
         redirect('account');
     }
     $role = $user['role'] ?? 'guest';
+    $visitor = in_array($role,['guest','buyer'],true) ? ($_SESSION['venue_visitor'] ??= bin2hex(random_bytes(16))) : null;
     if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/procurement/awards') {
         require_once __DIR__ . '/../src/procurement-award-http.php';
         procurementAwardHttp($app,$id,$role);
@@ -403,14 +409,14 @@ try {
                     if (!$login) {
                         throw new RuleViolation('邮箱或密码有误。');
                     }
-                    loginAs($app->profile($login));
+                    loginAs($app,$app->profile($login));
                     redirect(isset($_SESSION['cart']) ? 'cart' : 'home');
                 case 'register':
                     if ($id) {
                         throw new RuleViolation('请退出当前账号后再注册。');
                     }
                     $account = $app->register(input('email'), input('password'), input('shop'));
-                    loginAs($app->profile($account));
+                    loginAs($app,$app->profile($account));
                     redirect(isset($_SESSION['cart']) ? 'cart' : 'home');
                 case 'logout':
                     $_SESSION = [];
@@ -442,6 +448,7 @@ try {
                             if (!isset($cart[$productId]) && count($cart) >= 30) {
                                 throw new RuleViolation('购物车最多容纳 30 种 SKU。');
                             }
+                            if ($qty > ($cart[$productId] ?? 0)) { $app->recordVenueCart(null,$visitor,$productId); }
                             $cart[$productId] = $qty;
                         }
                         $_SESSION['cart'] = $cart;
@@ -919,6 +926,7 @@ try {
         'storefront_manage' => ['merchant'],
         'venues' => ['admin'],
         'exchanges' => ['buyer', 'merchant'],
+        'funnel' => ['admin','merchant'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'cart' => ['guest', 'buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
         'shop_review' => ['admin'],
@@ -984,6 +992,7 @@ try {
     } elseif (!in_array($role, $scope[$page], true)
         || ($page === 'merchant_orders' && !Commerce::canManage($user, 'fulfillment'))
         || ($page === 'exchanges' && $role === 'merchant' && !Commerce::canManage($user, 'fulfillment'))
+        || ($page === 'funnel' && $role === 'merchant' && !Commerce::canManage($user,'finance'))
         || ($page === 'storefront_manage' && !Commerce::canManage($user, 'catalog'))
         || ($page === 'procurement' && $role === 'merchant' && !Commerce::canManage($user, 'catalog'))
         || ($page === 'sales_channels' && !Commerce::canManage($user, 'owner'))) {
@@ -1001,6 +1010,17 @@ try {
         $storefront = $app->publishedStorefront(substr($storeSlug, 0, 49));
         if (!$storefront) {
             http_response_code(404);
+        }
+    }
+    $venueSource = filter_var($_GET['venue'] ?? '', FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    if ($visitor !== null && $venueSource && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        if ($page === 'product' && $catalogProduct) {
+            $app->recordVenueVisit($visitor,$id ?: null,$venueSource,$productId);
+            redirect('product',['product'=>$productId]);
+        }
+        if ($page === 'store' && $storefront) {
+            $app->recordVenueVisit($visitor,$id ?: null,$venueSource,clickedShop:(int)$storefront['shop_id']);
+            redirect('store',['slug'=>$storeSlug]);
         }
     }
     if ($page === 'shop_review') {

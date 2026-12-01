@@ -32,6 +32,9 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
 ?>
 <?php $venue = $browseHome ? $app->currentVenue() : null; ?>
 <?php if ($venue): ?>
+    <?php if ($visitor !== null && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        $app->recordVenueVisit($visitor,$id ?: null,(int)$venue['id']);
+    } ?>
     <?php require __DIR__ . '/venue_shelves.php'; ?>
 <?php elseif ($browseHome): ?>
 <section class="hero" aria-labelledby="market-title">
@@ -46,6 +49,17 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
              sizes="(max-width: 36rem) 100vw, 50vw" width="1200" height="800" alt="" fetchpriority="high">
     </div>
 </section>
+<?php endif; ?>
+<?php if ($browseHome && ($calendar = $app->publicVenueCalendar())): ?>
+    <details class="panel"><summary>活动日历</summary>
+        <?php foreach ($calendar as $event):
+            $zone = new DateTimeZone($event['timezone']);
+            $localTime = static fn(string $utc): string => (new DateTimeImmutable($utc,new DateTimeZone('UTC')))->setTimezone($zone)->format('m-d H:i'); ?>
+            <p><strong><?= e($event['title']) ?></strong> · <?= e($localTime($event['starts_at'])) ?> 至
+                <?= e($localTime($event['ends_at'])) ?>（<?= e($event['timezone']) ?>）
+                <?php if (($venue['id'] ?? null) === $event['id']): ?><a href="#venue-shelves">进入会场</a><?php endif; ?></p>
+        <?php endforeach; ?>
+    </details>
 <?php endif; ?>
 <nav class="category-nav" aria-label="购物分类">
     <a href="<?= e($categoryUrl(null)) ?>"<?= $categoryFilter === null ? ' aria-current="true"' : '' ?>>全部商品</a>

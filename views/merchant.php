@@ -25,7 +25,7 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
     <?php if ($canFulfill): ?><a href="#fulfillment">履约</a><a href="/?page=exchanges">换货履约</a><?php endif; ?>
     <?php if ($canPickup): ?><a href="#pickup">门店自提</a><?php endif; ?>
     <?php if ($canSupport || $canFulfill): ?><a href="#refunds">售后</a><?php endif; ?>
-    <?php if ($canFinance): ?><a href="#finance">本店账单</a><?php endif; ?>
+    <?php if ($canFinance): ?><a href="#finance">本店账单</a><a href="/?page=funnel">会场经营漏斗</a><?php endif; ?>
 </div>
 <?php if ($isOwner): ?>
 <section class="panel" id="business">
@@ -140,7 +140,9 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
         <div class="table-wrap"><table>
             <thead><tr><th>子订单</th><th>事件</th><th>现金</th><th>佣金</th><th>平台承担运费</th><th>积分出资</th><th>净额</th><th>结算批次</th></tr></thead>
             <tbody><?php foreach ($entries as $entry): ?>
-                <tr><td>#<?= e($entry['merchant_order_id']) ?></td><td><?= $entry['kind'] === 'sale' ? '销售' : '退款冲正' ?></td>
+                <tr><td>#<?= e($entry['merchant_order_id']) ?></td>
+                    <td><?= str_starts_with($entry['event_key'],'exchange-') ? '换货差价 #' . e(substr($entry['event_key'],9))
+                        : ($entry['kind'] === 'sale' ? '销售' : '退款冲正') ?></td>
                     <td><?= cash($entry['gross']) ?></td><td><?= cash($entry['commission']) ?></td>
                     <td><?= cash($entry['platform_freight']) ?></td><td><?= cash($entry['platform_points']) ?></td><td><?= cash($entry['net']) ?></td>
                     <td><?php if ($entry['settlement_id']): ?>

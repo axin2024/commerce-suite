@@ -26,6 +26,7 @@ require_once __DIR__ . '/ReturnOperations.php';
 require_once __DIR__ . '/SettlementOperations.php';
 require_once __DIR__ . '/ChannelBillOperations.php';
 require_once __DIR__ . '/MarketVenues.php';
+require_once __DIR__ . '/VenueFunnel.php';
 require_once __DIR__ . '/MarketWishes.php';
 require_once __DIR__ . '/ExchangeOperations.php';
 require_once __DIR__ . '/MerchantOrderHistory.php';
@@ -41,6 +42,7 @@ final class Commerce
     use CatalogOperations;
     use StorefrontOperations;
     use MarketVenues;
+    use VenueFunnel;
     use MarketWishes;
     use ExchangeOperations;
     use ProcurementOperations;
@@ -388,7 +390,7 @@ final class Commerce
     public function merchantLedger(int $merchant): array
     {
         $actor = $this->shopActor($merchant, 'finance');
-        return $this->rows('SELECT id,merchant_order_id,kind,gross,commission,settlement_id,created_at,platform_freight,platform_points,'
+        return $this->rows('SELECT id,merchant_order_id,event_key,kind,gross,commission,settlement_id,created_at,platform_freight,platform_points,'
             . self::LEDGER_NET . ' AS net
             FROM ledger WHERE shop_id=? ORDER BY id DESC LIMIT 100', [$actor['shop_id']]);
     }
@@ -439,7 +441,7 @@ final class Commerce
         }
         $this->transaction(function () use ($buyer, $product, $quantity, $selected, $revision, $preorderBatch): void {
             $this->lockCart($buyer);
-            $line = $this->one('SELECT revision,preorder_batch_id FROM cart_lines WHERE buyer_id=? AND product_id=?', [$buyer, $product]);
+            $line = $this->one('SELECT revision,quantity,preorder_batch_id FROM cart_lines WHERE buyer_id=? AND product_id=?', [$buyer, $product]);
             if ($revision !== null && ($line['revision'] ?? null) !== $revision) {
                 throw new RuleViolation('购物车已在其他页面更新，请刷新后重试。');
             }
@@ -466,10 +468,12 @@ final class Commerce
                 }
                 $this->query('INSERT INTO cart_lines (buyer_id,product_id,quantity,selected,revision,preorder_batch_id) VALUES (?,?,?,?,?,?)',
                     [$buyer, $product, $quantity, (int) $selected, bin2hex(random_bytes(16)), $preorderBatch]);
+                $this->recordVenueCart($buyer,null,$product);
                 return;
             }
             $this->query('UPDATE cart_lines SET quantity=?,selected=?,revision=?,preorder_batch_id=? WHERE buyer_id=? AND product_id=?',
                 [$quantity, (int) $selected, bin2hex(random_bytes(16)), $preorderBatch, $buyer, $product]);
+            if ($quantity > (int)$line['quantity']) { $this->recordVenueCart($buyer,null,$product); }
         });
     }
 
@@ -920,6 +924,7 @@ final class Commerce
         $this->query("UPDATE merchant_orders SET status='ready' WHERE order_id=?", [$order]);
         $this->query('UPDATE coupon_claims SET redeemed_at=UTC_TIMESTAMP() WHERE order_id=? AND redeemed_at IS NULL', [$order]);
         $this->settleOrderPoints($order, true);
+        $this->attributeVenuePayment($order);
         $this->audit($actor, 'payment.recorded', $order, ['payment_id' => $payment, 'amount' => $amount, 'provider' => $provider]);
         return $payment;
     }

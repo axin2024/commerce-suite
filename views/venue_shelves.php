@@ -23,7 +23,7 @@ $brands = [];
         $photo = catalogDemoPhoto($item);
     ?>
         <article class="panel">
-            <a href="<?= e(catalogProductUrl((int)$sku)) ?>">
+            <a href="<?= e(catalogProductUrl((int)$sku) . '&venue=' . $venue['id']) ?>">
                 <?php if ($item['cover_media_id'] || $photo): ?>
                     <img class="product-image" loading="lazy" width="360" height="270"
                         src="<?= e($item['cover_media_id'] ? storefrontMediaUrl((int)$item['cover_media_id']) : '/images/' . $photo . '-360.webp') ?>" alt="">
@@ -36,6 +36,6 @@ $brands = [];
     </div>
 <?php endforeach; ?>
 <?php if ($brands): ?><nav aria-label="会场品牌店"><?php foreach ($brands as $slug => $label): ?>
-    <a class="button secondary" href="<?= e(storefrontUrl($slug)) ?>"><?= e($label) ?></a>
+    <a class="button secondary" href="<?= e(storefrontUrl($slug) . '?venue=' . $venue['id']) ?>"><?= e($label) ?></a>
 <?php endforeach; ?></nav><?php endif; ?>
 </section>

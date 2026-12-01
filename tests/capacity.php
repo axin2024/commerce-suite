@@ -5,8 +5,8 @@ declare(strict_types=1);
 require __DIR__ . '/../src/bootstrap.php';
 
 $mode = $argv[1] ?? '';
-if (!in_array($mode, ['inventory', 'inventory-worker', 'orders','procurement','procurement-worker'], true)) {
-    fwrite(STDERR, "Usage: php tests/capacity.php inventory|orders|procurement\n");
+if (!in_array($mode, ['inventory', 'inventory-worker', 'orders','procurement','procurement-worker','venue','venue-worker'], true)) {
+    fwrite(STDERR, "Usage: php tests/capacity.php inventory|orders|procurement|venue\n");
     exit(2);
 }
 if (!demoEnabled()) {
@@ -24,7 +24,7 @@ function printReport(array $report): void
     echo json_encode($report, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), PHP_EOL;
 }
 
-if ($mode === 'inventory-worker') {
+if ($mode === 'inventory-worker' || $mode === 'venue-worker') {
     $buyer = (int) $argv[2];
     echo "ready\n";
     fflush(STDOUT);
@@ -43,6 +43,9 @@ if ($mode === 'inventory-worker') {
     } catch (RuleViolation $error) {
         $result = ['outcome' => $error->getMessage() === '商品可用库存不足，请调整购买数量。' ? 'sold_out' : 'unexpected_rule',
             'message' => $error->getMessage()];
+        if ($mode === 'venue-worker' && str_ends_with($error->getMessage(),'请重新报价。')) {
+            $result['outcome'] = 'requote';
+        }
     }
     echo json_encode($result + ['buyer_id' => $buyer, 'start_offset_ms' => round(($started - $release) * 1000, 3),
         'elapsed_ms' => round((microtime(true) - $started) * 1000, 3)], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), PHP_EOL;
@@ -99,6 +102,50 @@ function createCapacityShop(Commerce $app, int $admin, string $name, string $ema
     $shop = (int) $app->profile($owner)['shop_id'];
     $app->reviewShop($admin, $shop, true);
     return [$owner, $shop];
+}
+
+if ($mode === 'venue') {
+    $owner = $app->authenticate('north@example.test','CommerceDemo-2026');
+    $admin = $app->authenticate('admin@example.test','CommerceDemo-2026');
+    $product = $app->catalog('NORTH-01')[0];
+    $sku = (int)$product['id'];
+    $run = bin2hex(random_bytes(4));
+    $venue = $app->createVenue($admin,'限额联抢 '.$run,'','UTC',gmdate('Y-m-d\TH:i'),gmdate('Y-m-d\TH:i',time()+3600),
+        $sku,[['name'=>'联抢','products'=>[$sku]]]);
+    $app->publishVenue($admin,$venue);
+    $app->applyVenueOffer($owner,$venue,$sku,10000,1);
+    $offer = (int)$app->rows('SELECT id FROM venue_offers WHERE venue_id=?',[$venue])[0]['id'];
+    $app->reviewVenueOffer($admin,$offer,true);
+    $jobs = [];
+    for ($i=0;$i<2;++$i) {
+        $buyer = $app->register("race-$run-$i@example.test",'MarketRace-2026');
+        $quote = $app->quote($buyer,[$sku=>1],'web','竞购地址');
+        if ($quote['items'][$sku]['unit_price']!==10000) { throw new RuntimeException('Both quotes must see the offer'); }
+        $jobs[] = [$buyer,$quote['token']];
+    }
+    [, $results] = checkoutTogether($jobs,'venue-worker');
+    $outcomes = array_column($results,'outcome');
+    sort($outcomes);
+    if ($outcomes !== ['requote','reserved']) { throw new RuntimeException(json_encode($results,JSON_UNESCAPED_UNICODE)); }
+    foreach ($results as $result) {
+        $buyer = $result['buyer_id'];
+        if ($result['outcome']==='requote') {
+            $new = $app->quote($buyer,[$sku=>1],'web','竞购地址');
+            if ($new['items'][$sku]['unit_price'] !== (int)$product['price']) { throw new RuntimeException('Ordinary price required'); }
+        } else {
+            $order = $result['order_id'];
+            $payment = $app->rows('SELECT total FROM orders WHERE id=?',[$order])[0];
+            $app->demoPay($buyer,$order,"race-$run",(int)$payment['total']);
+            $reads = $app->rows("SELECT a.saving FROM venue_order_allocations a JOIN order_items i ON i.id=a.item_id
+                JOIN merchant_orders m ON m.id=i.merchant_order_id JOIN orders o ON o.id=m.order_id
+                WHERE a.offer_id=? AND o.status='paid' AND o.id=?",[$offer,$order]);
+            if (count($reads)!==1 || (int)$reads[0]['saving'] !== (int)$product['price']-10000) {
+                throw new RuntimeException('Paid suborder lacks its allocated saving');
+            }
+        }
+    }
+    printReport(['venue'=>$venue,'workers'=>$results,'quota_used'=>$app->rows('SELECT used FROM venue_offers WHERE id=?',[$offer])[0]['used']]);
+    exit;
 }
 
 if (in_array($mode,['procurement','procurement-worker'],true)) {

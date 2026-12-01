@@ -87,6 +87,12 @@ trait MarketVenues
             ORDER BY starts_at,id LIMIT 100');
     }
 
+    public function publicVenueCalendar(): array
+    {
+        return $this->rows('SELECT id,title,timezone,starts_at,ends_at FROM market_venues
+            WHERE published_at IS NOT NULL AND ends_at>UTC_TIMESTAMP() ORDER BY starts_at,id LIMIT 30');
+    }
+
     public function applyVenueOffer(int $merchant, int $venue, int $product, int $price, int $quota): void
     {
         $this->transaction(function () use ($merchant,$venue,$product,$price,$quota): void {

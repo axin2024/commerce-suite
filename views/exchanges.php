@@ -68,6 +68,9 @@ foreach ($rows as $row):
     <?php elseif ($role === 'merchant' && $state === 'in_transit'):
         $startForm('exchange_inspect'); ?><label>验收说明<input name="note" maxlength="250"></label>
         <button name="decision" value="accept">验收合格</button><button name="decision" value="reject">拒收并释放替换件</button></form>
+    <?php elseif ($role === 'buyer' && $state === 'await_payment' && $row['provider'] === 'sandbox'): ?>
+        <p>沙箱差价意图 <code><?= e($row['token']) ?></code> · 原支付流水 <?= e($row['payment_reference']) ?></p>
+        <a href="/?page=exchanges&amp;exchange=<?= e($row['id']) ?>">刷新沙箱回执状态</a>
     <?php elseif ($role === 'buyer' && $state === 'await_payment'):
         $startForm('exchange_pay');
         if (demoEnabled() && $row['provider'] === 'demo') { echo field('demo','1'); } ?>
