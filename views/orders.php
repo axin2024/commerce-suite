@@ -29,7 +29,7 @@ foreach ($orders as $order) {
     }
 }
 ?>
-<div class="heading"><h1>我的订单</h1></div>
+<div class="heading"><h1>我的订单</h1><a href="/?page=exchanges">我的换货单</a></div>
 <?php if (!$orders): ?><p class="panel">还没有订单。</p><?php endif; ?>
 <?php if ($orders): ?>
     <div class="order-fulfillment">
@@ -126,13 +126,14 @@ foreach ($orders as $order) {
                 <?php endif; ?>
                 <?php foreach ($app->rows('SELECT i.*,r.color,r.size,b.code AS preorder_code,b.expected_on,b.received_at,op.state AS preorder_allocation,
                     (SELECT COALESCE(SUM(' . Commerce::OPEN_RETURN_QUANTITY . '),0) FROM refunds r WHERE r.item_id=i.id) AS pending_qty
+                    ,(SELECT COUNT(*) FROM sale_exchanges x WHERE x.item_id=i.id AND x.state NOT IN (\'cancelled\',\'rejected\')) AS exchange_qty
                     ,v.title AS venue_title,a.saving AS venue_saving,o.venue_id
                     FROM order_items i LEFT JOIN product_releases r ON r.id=i.product_release_id
                     LEFT JOIN venue_order_allocations a ON a.item_id=i.id LEFT JOIN venue_offers o ON o.id=a.offer_id
                     LEFT JOIN market_venues v ON v.id=o.venue_id
                     LEFT JOIN order_preorders op ON op.order_item_id=i.id LEFT JOIN preorder_batches b ON b.id=op.batch_id
                     WHERE i.merchant_order_id=? ORDER BY i.id', [$merchantOrder['id']]) as $item):
-                    $remaining = (int) $item['quantity'] - (int) $item['refunded_quantity'] - (int) $item['pending_qty']; ?>
+                    $remaining = (int) $item['quantity'] - (int) $item['refunded_quantity'] - (int) $item['pending_qty'] - (int) $item['exchange_qty']; ?>
                     <div class="record">
                         <div><?= e($item['name']) ?> × <?= e($item['quantity']) ?>
                             <div class="muted"><?= e($item['sku']) ?> <?= e(trim((string) $item['color'] . ' ' . (string) $item['size'])) ?></div>
@@ -149,6 +150,7 @@ foreach ($orders as $order) {
                             <?php if ($item['venue_id']): ?><p><?= e($item['venue_title']) ?> #<?= e($item['venue_id']) ?> · 会场优惠 <?= cash($item['venue_saving']) ?></p><?php endif; ?>
                             <div class="muted">实付 <?= cash($item['quantity'] * $item['unit_price'] - $item['discount']) ?> · 已退 <?= e($item['refunded_quantity']) ?></div></div>
                         <?php if ($merchantOrder['status'] === 'fulfilled' && $remaining > 0): ?>
+                            <a href="/?page=exchanges&amp;item=<?= e($item['id']) ?>">选择替换商品</a>
                             <details><summary>申请退货退款</summary>
                                 <?php form('refund'); echo field('item', $item['id']), field('key', bin2hex(random_bytes(16))); ?>
                                 <label>数量<input type="number" min="1" max="<?= $remaining ?>" name="quantity" value="1" required></label>

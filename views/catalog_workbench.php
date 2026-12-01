@@ -69,6 +69,11 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
             <div class="record"><strong><?= e($warehouse['name']) ?> · <?= e($warehouse['code']) ?></strong>
                 <span class="muted"><?= e($warehouse['address'] ?? '默认仓库') ?></span></div>
         <?php endforeach; ?>
+        <?php foreach ($warehouses as $warehouse):
+            form('warehouse_address'); echo field('warehouse', $warehouse['id']); ?>
+            <label><?= e($warehouse['name']) ?>寄回地址<input name="address" required value="<?= e($warehouse['address']) ?>"></label>
+            <button>保存仓库地址</button></form>
+        <?php endforeach; ?>
         <?php form('warehouse_create'); ?>
         <div class="inputs">
             <label>编号<input name="code" maxlength="32" pattern="[A-Za-z0-9_\-]+" required></label>

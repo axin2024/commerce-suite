@@ -29,6 +29,19 @@ trait InventoryOperations
         }
     }
 
+    public function setWarehouseAddress(int $merchant, int $warehouse, string $address): void
+    {
+        $address = trim($address);
+        if ($address === '' || strlen($address) > 250) { throw new RuleViolation('请填写仓库收货地址。'); }
+        $this->transaction(function () use ($merchant,$warehouse,$address): void {
+            $shop = $this->lockMerchantCatalog($merchant);
+            if (!$this->one('SELECT id FROM warehouses WHERE id=? AND shop_id=? FOR UPDATE', [$warehouse,$shop])) {
+                throw new RuleViolation('本店仓库不存在。');
+            }
+            $this->query('UPDATE warehouses SET address=? WHERE id=?', [$address,$warehouse]);
+        });
+    }
+
     public function merchantWarehouses(int $merchant): array
     {
         $actor = $this->shopActor($merchant, 'catalog');

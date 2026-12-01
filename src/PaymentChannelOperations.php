@@ -36,6 +36,7 @@ trait PaymentChannelOperations
         }
         $digest = hash('sha256', json_encode([$type, $token, $reference, $original, $currency, $amount], JSON_THROW_ON_ERROR));
         return match ($type) {
+            'exchange_capture','exchange_refund' => $this->confirmExchangeTransfer($provider,$type,$token,$original,$reference,$currency,$amount),
             'capture' => self::validSandboxFields($token, $reference, $currency, $amount) && $original === ''
                 ? $this->recordCapture($provider, $token, $reference, $currency, $amount, $digest)
                 : throw new UnexpectedValueException('Invalid capture fields.'),

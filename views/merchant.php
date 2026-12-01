@@ -22,7 +22,7 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
     <?php if ($isOwner && $canOperate): ?>
         <a href="#freight">运费规则</a><a href="/?page=sales_channels">外部销售渠道</a>
     <?php endif; ?>
-    <?php if ($canFulfill): ?><a href="#fulfillment">履约</a><?php endif; ?>
+    <?php if ($canFulfill): ?><a href="#fulfillment">履约</a><a href="/?page=exchanges">换货履约</a><?php endif; ?>
     <?php if ($canPickup): ?><a href="#pickup">门店自提</a><?php endif; ?>
     <?php if ($canSupport || $canFulfill): ?><a href="#refunds">售后</a><?php endif; ?>
     <?php if ($canFinance): ?><a href="#finance">本店账单</a><?php endif; ?>

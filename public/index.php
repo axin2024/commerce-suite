@@ -555,6 +555,40 @@ try {
                     }
                     $app->setShopMemberEnabled($id, number('member'), $enabled === '1');
                     break;
+                case 'exchange_request':
+                    $next = 'exchanges';
+                    $nextParams = ['item' => number('item')];
+                    $exchange = $app->requestExchange($id, number('item'), number('replacement'), input('key'), number('price'));
+                    $nextParams = ['exchange' => $exchange];
+                    break;
+                case 'exchange_return':
+                case 'exchange_cancel':
+                case 'exchange_inspect':
+                case 'exchange_pay':
+                case 'exchange_lookup':
+                case 'exchange_ship':
+                    $next = 'exchanges';
+                    $exchange = number('exchange');
+                    $nextParams = ['exchange' => $exchange];
+                    switch ($action) {
+                        case 'exchange_return': $app->sendExchangeReturn($id, $exchange, input('tracking')); break;
+                        case 'exchange_cancel': $app->cancelExchange($id, $exchange); break;
+                        case 'exchange_inspect':
+                            if (!in_array(input('decision'), ['accept','reject'], true)) { throw new RuleViolation('验收结果无效。'); }
+                            $app->inspectExchange($id, $exchange, input('decision') === 'accept', input('note'));
+                            break;
+                        case 'exchange_pay':
+                            if (input('demo') === '1') {
+                                $app->demoExchangeTransfer($id, $exchange);
+                                $app->reconcileExchange($id, $exchange);
+                            } else {
+                                $_SESSION['exchange_checkout'] = ['id' => $exchange, 'url' => $app->exchangeCheckout($id, $exchange)];
+                            }
+                            break;
+                        case 'exchange_lookup': $app->reconcileExchange($id, $exchange); break;
+                        case 'exchange_ship': $app->shipExchange($id, $exchange, input('tracking')); break;
+                    }
+                    break;
                 case 'wish_save':
                     $next = 'account';
                     $app->saveWish($id, number('product'), number('location'), input('notify') === '1');
@@ -623,6 +657,10 @@ try {
                     break;
                 case 'warehouse_create':
                     $app->createWarehouse($id, input('code'), input('name'), input('address'));
+                    break;
+                case 'warehouse_address':
+                    $next = 'merchant';
+                    $app->setWarehouseAddress($id, number('warehouse'), input('address'));
                     break;
                 case 'freight_publish':
                     $app->publishFreightPolicy($id, number('revision', 0), input('strategy'), cents('base_fee'),
@@ -880,6 +918,7 @@ try {
         'store' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'storefront_manage' => ['merchant'],
         'venues' => ['admin'],
+        'exchanges' => ['buyer', 'merchant'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'cart' => ['guest', 'buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
         'shop_review' => ['admin'],
@@ -944,6 +983,7 @@ try {
         $page = 'home';
     } elseif (!in_array($role, $scope[$page], true)
         || ($page === 'merchant_orders' && !Commerce::canManage($user, 'fulfillment'))
+        || ($page === 'exchanges' && $role === 'merchant' && !Commerce::canManage($user, 'fulfillment'))
         || ($page === 'storefront_manage' && !Commerce::canManage($user, 'catalog'))
         || ($page === 'procurement' && $role === 'merchant' && !Commerce::canManage($user, 'catalog'))
         || ($page === 'sales_channels' && !Commerce::canManage($user, 'owner'))) {

@@ -42,7 +42,7 @@ trait ReturnOperations
         $claims = $this->rows('SELECT ' . self::OPEN_RETURN_QUANTITY . ' AS units FROM refunds r
             WHERE r.item_id=? FOR UPDATE', [$itemId]);
         $remaining = (int) $item['quantity'] - (int) $item['refunded_quantity'] - array_sum(array_column($claims, 'units'));
-        if ($quantity > $remaining) {
+        if ($quantity > $remaining - count($this->activeExchanges($itemId))) {
             throw new RuleViolation('当前可申请的数量不足。');
         }
         $id = $this->insert('INSERT INTO refunds (item_id,buyer_id,request_key,quantity,reason) VALUES (?,?,?,?,?)',

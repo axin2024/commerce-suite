@@ -69,4 +69,14 @@ final class PaymentChannels
         }
         return $this->channels[$provider]['verify']($body, $headers);
     }
+
+    public function lookupExchange(string $provider, array $intent): ?array
+    {
+        $lookup = $this->channels[$provider]['exchange_lookup'] ?? null;
+        if (!$lookup instanceof Closure) { throw new RuleViolation('该渠道尚未配置差价查单，请等待签名回执。'); }
+        // The adapter authenticates the lookup response using its provider's credentials.
+        $event = $lookup($intent);
+        if ($event !== null && !is_array($event)) { throw new UnexpectedValueException('Invalid exchange lookup response.'); }
+        return $event;
+    }
 }

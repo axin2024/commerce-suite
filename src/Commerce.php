@@ -27,6 +27,7 @@ require_once __DIR__ . '/SettlementOperations.php';
 require_once __DIR__ . '/ChannelBillOperations.php';
 require_once __DIR__ . '/MarketVenues.php';
 require_once __DIR__ . '/MarketWishes.php';
+require_once __DIR__ . '/ExchangeOperations.php';
 require_once __DIR__ . '/MerchantOrderHistory.php';
 require_once __DIR__ . '/FreightStrategies.php';
 require_once __DIR__ . '/FreightPolicyOperations.php';
@@ -41,6 +42,7 @@ final class Commerce
     use StorefrontOperations;
     use MarketVenues;
     use MarketWishes;
+    use ExchangeOperations;
     use ProcurementOperations;
     use ProcurementPricing;
     use ProcurementTenders;
