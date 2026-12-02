@@ -12,13 +12,19 @@ $ledger = $app->rows('SELECT l.*,s.name,' . Commerce::LEDGER_NET . ' AS net
     FROM ledger l JOIN shops s ON s.id=l.shop_id' . $filter . ' ORDER BY l.id DESC LIMIT 80', array_values($ledgerFilters));
 $receiptId = filter_var($_GET['receipt'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
 $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
+$paymentAttention = $role === 'finance' && ($_GET['payment_attention'] ?? '') === '1';
+$attentionCount = $role === 'finance' ? $app->rows("SELECT COUNT(*) AS total FROM payment_receipts
+    WHERE status IN ('refund_required','needs_review')")[0]['total'] : 0;
 ?>
 <div class="heading"><h1>平台运营</h1></div>
+<?php if ($attentionCount): ?>
+    <p class="flash" role="status"><a href="/?page=platform&amp;payment_attention=1#receipts">待处理支付异常 <?= e($attentionCount) ?> 笔</a></p>
+<?php endif; ?>
 <?php if ($role === 'admin'): ?><p><a href="/?page=venues">会场编排与排期</a> · <a href="/?page=funnel">会场经营漏斗</a></p><?php endif; ?>
 <div class="tabs">
     <a href="#shops">店铺管理</a><a href="#ledger">结算分录</a><a href="/?page=settlements">结算单</a>
     <?php if ($role === 'admin'): ?><a href="#catalog-review">商品审核</a><a href="#marketing">会员与营销</a><?php endif; ?>
-    <?php if (demoEnabled()): ?><a href="#receipts">沙箱支付回执</a><?php endif; ?>
+    <a href="#receipts">支付回执</a>
     <?php if ($role === 'finance'): ?><a href="#freight">平台承担退运费</a><?php endif; ?>
     <?php if ($role === 'finance'): ?><a href="#return-refunds">退货退款回执</a><?php endif; ?>
     <?php if ($role === 'admin'): ?><a href="#audit">审计记录</a><?php endif; ?>
@@ -90,15 +96,16 @@ $returnReceiptId = filter_var($_GET['return_receipt'] ?? '', FILTER_VALIDATE_INT
     <?php endif; ?>
 </section>
 <section class="panel" id="receipts">
-    <h2>渠道支付回执</h2>
+    <h2><?= $paymentAttention ? '待处理支付异常' : '渠道支付回执' ?></h2>
     <?php
     $receiptStates = ['accepted' => '已入账', 'refund_required' => '待原路退回',
         'needs_review' => '待核对', 'refunded' => '已登记退回'];
     $receiptReasons = ['unknown_intent' => '找不到支付意图', 'channel_mismatch' => '回执渠道与订单不符',
         'amount_or_currency_mismatch' => '金额或币种差异',
         'duplicate_charge' => '同订单重复实收', 'late_capture' => '订单关闭后实收'];
+    $receiptFilter = $receiptId ? ' WHERE id=?' : ($paymentAttention ? " WHERE status IN ('refund_required','needs_review')" : '');
     $receipts = $app->rows('SELECT id,provider,reference,status,order_id,currency,amount,failure_code,refund_reference,received_at
-        FROM payment_receipts' . ($receiptId ? ' WHERE id=?' : '') . ' ORDER BY id DESC LIMIT 100', $receiptId ? [$receiptId] : []);
+        FROM payment_receipts' . $receiptFilter . ' ORDER BY id DESC LIMIT 100', $receiptId ? [$receiptId] : []);
     ?>
     <?php if (!$receipts): ?><p class="muted">暂无渠道回执。</p><?php endif; ?>
     <?php foreach ($receipts as $receipt): ?>

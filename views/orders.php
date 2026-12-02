@@ -1,7 +1,6 @@
 <?php
 $newPickupCode = $_SESSION['pickup_code'] ?? null;
-$checkoutLink = $_SESSION['checkout_link'] ?? null;
-unset($_SESSION['pickup_code'], $_SESSION['checkout_link']);
+unset($_SESSION['pickup_code']);
 $filters = [];
 foreach (['order_number', 'item', 'shop', 'status', 'from', 'through'] as $key) {
     $value = $_GET[$key] ?? '';
@@ -110,19 +109,24 @@ foreach ($orders as $order) {
         <?php if ($order['payment_provider'] === null && sandboxWebhookSecret() !== null): ?>
             <p class="muted">沙箱支付意图 <code><?= e($order['payment_token']) ?></code></p>
         <?php endif; ?>
-        <?php if ($order['status'] === 'unpaid'): ?>
+        <?php $confirmingPayment = $order['payment_started_at'] !== null && $order['payment_failed_at'] === null; ?>
+        <?php if ($order['payment_provider'] !== null): ?>
+            <p><a href="/?page=cashier&amp;order=<?= e($order['id']) ?>">
+                <?= $order['status'] === 'unpaid' && $confirmingPayment ? '支付确认中 · 查询原支付' : '查看收银台' ?>
+            </a></p>
+        <?php endif; ?>
+        <?php if ($order['status'] === 'unpaid' && !$order['payment_expired']): ?>
             <div class="inline">
                 <?php if ($order['payment_provider'] !== null): ?>
-                    <?php if (($checkoutLink['order'] ?? null) === (int) $order['id']): ?>
-                        <a href="<?= e($checkoutLink['url']) ?>" rel="noreferrer">前往支付渠道</a>
-                    <?php else: form('channel_pay'); echo field('order', $order['id']); ?>
-                        <button>获取支付链接</button></form>
-                    <?php endif; ?>
+                    <?php if ($order['payment_started_at'] === null): form('channel_pay'); echo field('order', $order['id']); ?>
+                        <button>发起支付</button></form>
+                    <?php elseif ($order['payment_failed_at'] !== null): ?><span>渠道已确认支付失败</span><?php endif; ?>
                 <?php elseif (demoEnabled()): form('pay'); echo field('order', $order['id']), field('amount', $order['total']); ?>
                     <button>模拟支付</button></form>
                 <?php endif; ?>
-                <?php form('cancel'); echo field('order', $order['id']); ?>
-                <button class="secondary">取消订单</button></form>
+                <?php if (!$confirmingPayment): form('cancel'); echo field('order', $order['id']); ?>
+                    <button class="secondary">取消订单</button></form>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
         <?php foreach ($merchantOrdersByOrder[$order['id']] ?? [] as $merchantOrder): ?>

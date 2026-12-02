@@ -12,7 +12,8 @@ final class PaymentChannels
             if (!is_string($provider) || !self::validProvider($provider)
                 || in_array($provider, ['demo', 'sandbox', 'promotion', 'internal'], true)
                 || !is_array($channel) || !(($channel['checkout'] ?? null) instanceof Closure)
-                || !(($channel['verify'] ?? null) instanceof Closure)) {
+                || !(($channel['verify'] ?? null) instanceof Closure)
+                || (isset($channel['capture_lookup']) && !$channel['capture_lookup'] instanceof Closure)) {
                 throw new RuntimeException('Invalid payment channel registration.');
             }
         }
@@ -68,6 +69,24 @@ final class PaymentChannels
             throw new RuleViolation('支付渠道未注册。');
         }
         return $this->channels[$provider]['verify']($body, $headers);
+    }
+
+    public function canLookupCapture(string $provider): bool
+    {
+        return isset($this->channels[$provider]['capture_lookup']);
+    }
+
+    public function lookupCapture(string $provider, array $intent): ?array
+    {
+        if (!$this->canLookupCapture($provider)) {
+            throw new RuleViolation('该渠道尚未配置查单，请等待支付回执。');
+        }
+        // The adapter authenticates results using the original checkout channel.
+        $event = $this->channels[$provider]['capture_lookup']($intent);
+        if ($event !== null && !is_array($event)) {
+            throw new UnexpectedValueException('Invalid capture lookup response.');
+        }
+        return $event;
     }
 
     public function lookupExchange(string $provider, array $intent): ?array

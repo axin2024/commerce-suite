@@ -589,12 +589,24 @@ try {
                     break;
                 case 'pay':
                     $order = number('order');
+                    if (input('from_cashier') === '1') {
+                        $next = 'cashier';
+                        $nextParams = ['order' => $order];
+                    }
                     $app->demoPay($id, $order, 'demo-order-' . $order, number('amount'));
                     break;
                 case 'channel_pay':
                     $order = number('order');
-                    $_SESSION['checkout_link'] = ['order' => $order, 'url' => $app->paymentCheckoutUrl($id, $order)];
-                    redirect('orders');
+                    $next = 'cashier';
+                    $nextParams = ['order' => $order];
+                    $_SESSION['checkout_link'] = ['order' => $order, 'url' => $app->startBuyerPayment($id, $order)];
+                    redirect($next, $nextParams);
+                case 'payment_lookup':
+                    $order = number('order');
+                    $next = 'cashier';
+                    $nextParams = ['order' => $order];
+                    $app->lookupBuyerPayment($id, $order);
+                    redirect($next, $nextParams);
                 case 'cancel':
                     if (!$app->cancel(number('order'), $id)) {
                         throw new RuleViolation('订单当前不可取消。');
@@ -1007,7 +1019,8 @@ try {
         'exchanges' => ['buyer', 'merchant'],
         'funnel' => ['admin','merchant'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
-        'cart' => ['guest', 'buyer'], 'direct_checkout' => ['buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
+        'cart' => ['guest', 'buyer'], 'direct_checkout' => ['buyer'], 'orders' => ['buyer'], 'cashier' => ['buyer'],
+        'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
         'shop_review' => ['admin'],
         'settlements' => ['admin', 'finance', 'merchant', 'payout'],
         'channel_bills' => ['finance', 'merchant'],

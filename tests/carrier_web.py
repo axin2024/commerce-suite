@@ -114,7 +114,7 @@ assert carrier_event(exception)[0] == 200 and "配送异常" in buyer.load("/?pa
 
 def sales_for_suborder():
     ledger = north.load("/?page=merchant").split('id="finance"', 1)[1]
-    return re.findall(rf'<tr><td>#{suborder}</td><td>销售</td>.*?</tr>', ledger, re.S)
+    return re.findall(rf'<tr>\s*<td>#{suborder}</td>\s*<td>销售</td>.*?</tr>', ledger, re.S)
 
 
 delivered_a = {**transit, "type": "delivered", "reference": f"delivered-a-{tag}", "occurred_at": now}

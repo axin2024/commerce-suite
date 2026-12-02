@@ -52,6 +52,9 @@ def place():
     quote = buyer.submit("/?page=cart", "quote", channel="store", **pickup_choices(cart))
     placed = buyer.submit("/?page=cart", "place", token=extract(quote, "token"))
     order = extract(forms(placed, "channel_pay")[0], "order")
+    status_path = f"/?page=cashier&order={order}"
+    assert "待支付" in buyer.load(status_path + "&status=success")
+    assert "未找到订单的支付记录" in other.load(status_path)
     assert "模拟支付" not in placed and "沙箱支付意图" not in placed
     assert "订单当前无法发起渠道支付" in other.submit("/?page=account", "channel_pay", order=order)
     link_page = buyer.submit("/?page=orders", "channel_pay", order=order)
@@ -61,9 +64,15 @@ def place():
     signed_query, signature = query.rsplit("&signature=", 1)
     assert hmac.compare_digest(signature, hmac.new(checkout_secret, signed_query.encode(), hashlib.sha256).hexdigest())
     intent = dict(urllib.parse.parse_qsl(signed_query))
-    assert set(intent) == {"payment_token", "amount", "currency", "expires_at"}
+    assert set(intent) == {"payment_token", "amount", "currency", "expires_at", "return_path"}
     assert intent["currency"] == "CNY" and intent["amount"] == "12000"
     assert 0 < int(intent["expires_at"]) - int(time.time()) <= 900
+    assert intent["return_path"] == status_path
+    returned = buyer.load(status_path + "&status=success")
+    assert "支付确认中" in returned and "支付成功" not in returned
+    assert "查询原支付状态" in returned and "前往支付渠道" not in returned and not forms(returned, "channel_pay")
+    replay = buyer.submit(status_path, "channel_pay", csrf=extract(placed, "csrf"), order=order)
+    assert "该订单已有支付记录" in replay and "前往支付渠道" not in replay
     return order, intent["payment_token"]
 
 
@@ -77,11 +86,15 @@ assert event({**capture, "amount": "12000"}) == (422, {"error": "invalid_event"}
 status, wrong_amount = event({**capture, "reference": "bridge-mismatch-001", "amount": 12001})
 assert status == 200 and wrong_amount["status"] == "needs_review" and wrong_amount["payment_id"] is None
 assert "待付款" in buyer.load("/?page=orders")
+assert "支付确认中" in buyer.load(f"/?page=cashier&order={order}")
 status, accepted = event(capture)
 assert status == 200 and accepted["status"] == "accepted" and accepted["payment_id"]
 assert event(dict(reversed(capture.items()))) == event(capture) == (200, accepted)
 assert event({**capture, "amount": 12001}) == (409, {"error": "receipt_conflict"})
 assert "已付款" in buyer.load("/?page=orders")
+confirmed = buyer.load(f"/?page=cashier&order={order}&status=failed")
+assert all(value in confirmed for value in ("支付成功", "各店实付", "北仓选物", "¥120.00", capture["reference"], "确认时间"))
+assert "发起支付" not in confirmed
 status, duplicate = event({**capture, "reference": "bridge-duplicate-001"})
 assert status == 200 and duplicate["status"] == "refund_required" and duplicate["payment_id"] is None
 
@@ -138,16 +151,32 @@ if os.environ.get("COMMERCE_TEST_RETURN_BROWSER"):
                                 "reversal_entry": links["退款冲正分录"]})], check=True)
 
 late_order, late_token = place()
-buyer.submit("/?page=orders", "cancel", order=late_order)
+buyer.submit("/?page=account", "cancel", order=late_order)
 late = {**capture, "reference": "bridge-late-001", "token": late_token}
 status, pending_return = event(late)
 assert status == 200 and pending_return["status"] == "refund_required" and pending_return["payment_id"] is None
+attention = finance.load("/?page=platform&payment_attention=1")
+assert "待处理支付异常" in attention and late["reference"] in attention and "订单关闭后实收" in attention
+assert "订单关闭后收到付款" in buyer.load(f"/?page=cashier&order={late_order}")
 late_refund = {"type": "exception_refund", "reference": "bridge-refund-002", "payment_reference": late["reference"],
                "currency": "CNY", "amount": 12000}
 assert event({**late_refund, "reference": refund["reference"]}) == (409, {"error": "receipt_conflict"})
 assert event(late_refund) == event(late_refund) == (
     200, {"receipt_id": pending_return["receipt_id"], "status": "refunded"}
 )
+assert "迟到付款已退回" in buyer.load(f"/?page=cashier&order={late_order}")
+assert late["reference"] not in finance.load("/?page=platform&payment_attention=1")
+
+failed_order, failed_token = place()
+failed = {"type": "payment_failed", "token": failed_token, "reference": "bridge-failure-001", "currency": "CNY", "amount": 12000}
+assert event(failed, signature="0" * 64) == (401, {"error": "invalid_signature"})
+assert "支付确认中" in buyer.load(f"/?page=cashier&order={failed_order}")
+assert event({**failed, "amount": 12001}) == (409, {"error": "receipt_conflict"})
+assert event(failed) == event(failed) == (200, {"status": "failed"})
+failure = buyer.load(f"/?page=cashier&order={failed_order}&status=success")
+assert "支付失败" in failure and failed["reference"] in failure and forms(failure, "cancel") and not forms(failure, "channel_pay")
+assert event({**failed, "reference": "bridge-replaced-failure"}) == (409, {"error": "receipt_conflict"})
+buyer.submit(f"/?page=cashier&order={failed_order}", "cancel", order=failed_order)
 
 bill = "\n".join((
     "kind,order_id,reference,currency,amount_minor,provider",
@@ -162,4 +191,4 @@ subprocess.run([*php, "bin/commerce.php", "reconcile"], check=True, timeout=15)
 details = finance.load("/?" + query)
 assert details.count("本地回执 #") == 3 and "待补回执" in details
 assert "已取消" in buyer.load("/?page=orders")
-print("Payment channel web flow passed: signed checkout, capture, replay, return, late capture, and scoped reconciliation.")
+print("Payment channel web flow passed: authenticated cashier, signed success and failure, replay, late capture, finance attention, and reconciliation.")

@@ -163,6 +163,7 @@ jobs:
           done
           python3 tests/payment_channel_web.py
           python3 tests/carrier_web.py
+          php tests/cashier_lookup.php
   compose:
     runs-on: ubuntu-latest
     env:
