@@ -28,7 +28,7 @@ try {
         <p class="muted">所选范围内没有订单。</p>
     <?php else: ?>
         <div class="table-wrap"><table>
-            <thead><tr><th>子订单</th><th>母订单</th><th>下单时间（UTC）</th><th>渠道</th><th>状态</th><th>金额</th><th>运费</th><th>运费规则</th></tr></thead>
+            <thead><tr><th>子订单</th><th>母订单</th><th>下单时间（UTC）</th><th>渠道</th><th>状态</th><th>金额</th><th>运费</th><th>运费与服务承诺</th></tr></thead>
             <tbody>
                 <?php foreach ($history['rows'] as $entry): ?>
                     <tr><th scope="row">#<?= e($entry['id']) ?></th><td>#<?= e($entry['order_id']) ?></td>
@@ -37,8 +37,15 @@ try {
                                 <br><span class="muted"><?= e($entry['source_channel']) ?> · <?= e($entry['source_reference']) ?></span>
                             <?php endif; ?></td>
                         <td><?= badge($entry['status']) ?></td><td><?= cash($entry['total']) ?></td><td><?= cash($entry['shipping']) ?></td>
-                        <td><?= isset($entry['freight_policy_revision_id']) ? '#' . e($entry['freight_policy_revision_id'])
-                            : ($entry['channel'] === 'web' ? '默认' : '—') ?></td></tr>
+                        <td>
+                            <?php if ($entry['delivery_commitment'] !== null):
+                                $commitment = json_decode($entry['delivery_commitment'], true, flags: JSON_THROW_ON_ERROR);
+                                require __DIR__ . '/delivery_commitment.php';
+                            else: ?>
+                                <?= isset($entry['freight_policy_revision_id']) ? '#' . e($entry['freight_policy_revision_id'])
+                                    : ($entry['channel'] === 'web' ? '默认' : '—') ?>
+                            <?php endif; ?>
+                        </td></tr>
                 <?php endforeach; ?>
             </tbody>
         </table></div>

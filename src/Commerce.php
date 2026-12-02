@@ -671,7 +671,7 @@ final class Commerce
 
     private function priceCart(
         ?int $buyer, array $cart, string $channel, string $destination, ?int $coupon, bool $lock, array $pickupLocations, array $preorders,
-        int $points, array $fulfillment = [],
+        int $points, array $fulfillment = [], ?string $region = null,
     ): array {
         $mixed = $channel === 'mixed';
         $destination = $channel === 'store' ? '门店自提' : trim($destination);
@@ -692,7 +692,7 @@ final class Commerce
         $activeVenue = $buyer === null ? null : $this->currentVenue();
         ksort($cart, SORT_NATURAL);
         $items = $shops = $requiredPickupLocations = [];
-        $allocated = $batchUnits = $offerUnits = [];
+        $allocated = $batchUnits = $offerUnits = $preorderGroups = [];
         foreach ($this->pricingCartLines($cart, $channel, $fulfillment, $preorders) as $id => $line) {
             ['product' => $productId, 'quantity' => $quantity, 'mode' => $mode, 'batch' => $batchId] = $line;
             $product = $this->one("SELECT p.id,p.shop_id,p.sku,p.name,p.price,p.stock,p.reserved,p.release_id,
@@ -767,6 +767,7 @@ final class Commerce
             }
             if ($batch) {
                 $items[$id]['preorder'] = $batch;
+                $preorderGroups[$group] = true;
             }
             if ($activeVenue && !$batch) {
                 $offerQuantity = ($offerUnits[$productId] ?? 0) + $quantity;
@@ -812,10 +813,13 @@ final class Commerce
         }
         unset($item);
         foreach ($shops as $group => &$shop) {
+            $shopId = $shop['shop_id'] ?? $group;
             if (!isset($shop['pickup'])) {
-                $shopId = $shop['shop_id'] ?? $group;
-                $shop = array_replace($shop, $this->deliveryFreight($shopId, $shop['total'], $shop['warehouses'], $lock));
+                $shop = array_replace($shop, $this->deliveryFreight($shopId, $shop['total'], $shop['warehouses'], $lock, $region,
+                    !isset($preorderGroups[$group])));
                 $shop['total'] += $shop['shipping'];
+            } elseif ($commitment = $this->pickupCommitment($shopId, $lock)) {
+                $shop['delivery_commitment'] = $commitment;
             }
         }
         unset($shop);
@@ -903,7 +907,8 @@ final class Commerce
             if ($shipping !== null) {
                 $destination = $shipping['region_name'] . ' ' . $shipping['detail'];
             }
-            $snapshot = $this->priceCart($buyer, $cart, $channel, $destination, $coupon, false, $pickupLocations, $preorders, $points, $fulfillment);
+            $snapshot = $this->priceCart($buyer, $cart, $channel, $destination, $coupon, false, $pickupLocations, $preorders, $points,
+                $fulfillment, $shipping['region_code'] ?? null);
             if ($shipping !== null) {
                 $snapshot['shipping_address'] = $shipping;
             }
@@ -992,16 +997,17 @@ final class Commerce
                 }
                 $current = $this->priceCart($buyer, $snapshot['cart'], $snapshot['channel'], $snapshot['destination'],
                     $snapshot['coupon'] ?? null, true, $snapshot['pickup_locations'], $snapshot['preorders'],
-                    $snapshot['loyalty']['spent'] ?? 0, $snapshot['fulfillment'] ?? []);
+                    $snapshot['loyalty']['spent'] ?? 0, $snapshot['fulfillment'] ?? [], $shipping['region_code'] ?? null);
                 if ($shipping !== null) {
                     $current['shipping_address'] = $shipping;
                 }
             } catch (RuleViolation $error) {
-                if ($directDraft !== null && $error instanceof InventoryUnavailable) {
+                if ($directDraft !== null && ($error instanceof InventoryUnavailable || $error instanceof FreightUnavailable
+                    || $error instanceof DeliveryAddressViolation)) {
                     $this->invalidateDirectQuote($directDraft, $token);
                     return $error;
                 }
-                if ($snapshot['channel'] !== 'mixed') {
+                if ($snapshot['channel'] !== 'mixed' && !($error instanceof FreightUnavailable)) {
                     throw $error;
                 }
                 $this->query('UPDATE quotes SET expires_at=UTC_TIMESTAMP() WHERE token=? AND expires_at>UTC_TIMESTAMP()', [$token]);
@@ -1074,10 +1080,12 @@ final class Commerce
         foreach ($current['shops'] as $group => $totals) {
             $shop = $totals['shop_id'] ?? $group;
             $mode = $totals['channel'] ?? $current['channel'];
+            $commitment = isset($totals['delivery_commitment'])
+                ? json_encode($totals['delivery_commitment'], JSON_THROW_ON_ERROR) : null;
             $merchantOrders[$group] = $this->insert('INSERT INTO merchant_orders
-                (order_id,shop_id,total,shipping,placed_at,freight_policy_revision_id,fulfillment_channel)
-                SELECT id,?,?,?,created_at,?,? FROM orders WHERE id=?',
-                [$shop, $totals['total'], $totals['shipping'], $totals['freight_policy_revision_id'] ?? null, $mode, $order]);
+                (order_id,shop_id,total,shipping,placed_at,freight_policy_revision_id,fulfillment_channel,delivery_commitment)
+                SELECT id,?,?,?,created_at,?,?,? FROM orders WHERE id=?',
+                [$shop, $totals['total'], $totals['shipping'], $totals['freight_policy_revision_id'] ?? null, $mode, $commitment, $order]);
             if (isset($totals['pickup'])) {
                 $location = $totals['pickup'];
                 $this->query('INSERT INTO order_pickups (merchant_order_id,pickup_location_id,location_name,location_address,opening_hours)

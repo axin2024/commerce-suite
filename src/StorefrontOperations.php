@@ -303,7 +303,7 @@ trait StorefrontOperations
 
     public function catalogPickupLocations(?int $shop = null): array
     {
-        return $this->rows("SELECT l.id,l.name,s.name AS shop_name FROM pickup_locations l JOIN shops s ON s.id=l.shop_id
+        return $this->rows("SELECT l.id,l.name,l.opening_hours,s.name AS shop_name FROM pickup_locations l JOIN shops s ON s.id=l.shop_id
             WHERE l.enabled=1 AND s.status='active'" . ($shop === null ? '' : ' AND l.shop_id=?') . ' ORDER BY s.name,l.name,l.id',
             $shop === null ? [] : [$shop]);
     }

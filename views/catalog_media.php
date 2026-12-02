@@ -12,9 +12,10 @@ function catalogDemoPhoto(array $product): ?string
     return $photos[$product['shop_name']][$product['sku']] ?? null;
 }
 
-function catalogProductUrl(int $id, string $fulfillment = 'auto'): string
+function catalogProductUrl(int $id, string $fulfillment = 'auto', string $region = ''): string
 {
-    return '/?page=product&product=' . $id . ($fulfillment === 'auto' ? '' : '&fulfillment=' . rawurlencode($fulfillment));
+    return '/?page=product&product=' . $id . ($fulfillment === 'auto' ? '' : '&fulfillment=' . rawurlencode($fulfillment))
+        . ($region === '' ? '' : '&region=' . rawurlencode($region));
 }
 
 function storefrontMediaUrl(int $id, bool $preview = false): string

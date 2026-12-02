@@ -94,6 +94,10 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
                     <p class="muted"><?= e($order['source_channel']) ?> · <?= e($order['source_reference']) ?></p>
                 <?php endif; ?>
                 <p class="muted"><?= e($order['destination']) ?></p>
+                <?php if ($order['delivery_commitment'] !== null):
+                    $commitment = json_decode($order['delivery_commitment'], true, flags: JSON_THROW_ON_ERROR);
+                    require __DIR__ . '/delivery_commitment.php';
+                endif; ?>
                 <?php if ($order['delivery_recipient'] !== null): ?>
                     <p class="muted">收件人 <?= e($order['delivery_recipient']) ?> ·
                         <?= e(in_array($order['status'], ['ready', 'partial'], true)

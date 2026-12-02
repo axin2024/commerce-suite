@@ -21,6 +21,8 @@
 
 响应包含 `items`（各 SKU、数量及单价）、`subtotal_minor`、`shipping_minor`、`total_minor` 和 `quote_version`。金额为 CNY 整数分。系统使用已审核的基础售价和店铺运费规则，渠道订单范围为本店常规配送商品。报价调用结束后库存仍可被其他订单购买。
 
+店铺配置了区域运费时，询价和提交均须传入对应收件省份的两位字符串 `region_code`，例如上海市传 `"31"`。目的地仍填写完整地址。地区无效时返回 422 `invalid_region_code`，缺少适用的地区或命中禁送时返回 409 `order_unavailable`。没有配置区域运费的店铺可继续仅传 `destination`。
+
 对 `POST /channel-orders.php?action=place` 发送同样的商品和地址，再附加以下两个字段。
 
 | 字段 | 用法 |

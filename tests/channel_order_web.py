@@ -267,7 +267,7 @@ ledger = north.load(MERCHANT)
 assert "¥129.00" in ledger and "¥12.00" in ledger and "¥117.00" in ledger
 print("Signed platform capture, paged carrier tracking, delivery, and merchant ledger passed.")
 
-shop = re.search(r'shop=(\d+)#ledger">北仓选物</a>', admin.load("/?page=platform"))[1]
+shop = re.search(r'page=shop_review&amp;shop=(\d+)">北仓选物</a>', admin.load("/?page=platform"))[1]
 admin.submit("/?page=platform", "shop_status", shop=shop, decision="suspend", reason="暂停新交易验收售后")
 assert api(orders_key, "quote", draft("NORTH-02")) == (409, {"error": "shop_unavailable"})
 assert api(orders_key, "return_request", {**return_request, "sku": "NORTH-02"}) == (404, {"error": "order_sku_not_found"})

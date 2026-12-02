@@ -48,7 +48,7 @@ trait DirectCheckout
     ): array
     {
         $this->actor($buyer, 'buyer');
-        $result = $this->transaction(function () use ($buyer, $draft, $channel, $destination, $location, $delivery): array|InventoryUnavailable {
+        $result = $this->transaction(function () use ($buyer, $draft, $channel, $destination, $location, $delivery): array|RuleViolation {
             $this->lockCart($buyer);
             $record = $this->lockDirectCheckout($buyer, $draft);
             if ($record['expired']) {
@@ -67,13 +67,14 @@ trait DirectCheckout
             if ($locations) {
                 $this->pickupSelection((int) $sku['shop_id'], $location, false);
             }
-            $shipping = $this->checkoutDeliveryAddress($buyer, $channel, $delivery);
-            if ($shipping !== null) {
-                $destination = $shipping['region_name'] . ' ' . $shipping['detail'];
-            }
             try {
-                $snapshot = $this->priceCart($buyer, [$product => (int) $record['quantity']], $channel, $destination, null, false, $locations, [], 0);
-            } catch (InventoryUnavailable $error) {
+                $shipping = $this->checkoutDeliveryAddress($buyer, $channel, $delivery);
+                if ($shipping !== null) {
+                    $destination = $shipping['region_name'] . ' ' . $shipping['detail'];
+                }
+                $snapshot = $this->priceCart($buyer, [$product => (int) $record['quantity']], $channel, $destination, null, false,
+                    $locations, [], 0, region: $shipping['region_code'] ?? null);
+            } catch (InventoryUnavailable|FreightUnavailable|DeliveryAddressViolation $error) {
                 $this->invalidateDirectQuote($draft, $record['quote_token']);
                 $this->query('UPDATE direct_checkout_drafts SET preferred_channel=?,pickup_location_id=? WHERE id=?',
                     [$channel, $channel === 'store' ? $location : null, $draft]);
@@ -89,7 +90,7 @@ trait DirectCheckout
                 [$quote['token'], $channel, $channel === 'store' ? $location : null, $draft]);
             return $quote;
         });
-        if ($result instanceof InventoryUnavailable) {
+        if ($result instanceof RuleViolation) {
             throw $result;
         }
         return $result;

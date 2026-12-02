@@ -50,10 +50,10 @@ trait ChannelOrderOperations
 
     public function quoteChannelOrder(string $token, array $request): array
     {
-        [$items, $destination] = self::channelOrderInput($request);
-        return $this->transaction(function () use ($token, $items, $destination): array {
+        [$items, $destination, $region] = self::channelOrderInput($request);
+        return $this->transaction(function () use ($token, $items, $destination, $region): array {
             $channel = $this->channelOrderCredential($token, lock: true);
-            $priced = $this->priceChannelOrder($channel, $items, $destination);
+            $priced = $this->priceChannelOrder($channel, $items, $destination, $region);
             $lines = [];
             foreach ($priced['items'] as $item) {
                 $lines[] = ['sku' => $item['sku'], 'quantity' => $item['quantity'], 'unit_price_minor' => $item['unit_price']];
@@ -66,14 +66,14 @@ trait ChannelOrderOperations
 
     public function placeChannelOrder(string $token, array $request): array
     {
-        [$items, $destination] = self::channelOrderInput($request, placing: true);
+        [$items, $destination, $region] = self::channelOrderInput($request, placing: true);
         $reference = self::channelOrderReference($request['reference'] ?? null);
         $version = $request['quote_version'] ?? null;
         if (!is_string($version) || !preg_match('/^[a-f0-9]{64}$/D', $version)) {
             throw new ChannelOrderError(422, 'invalid_quote_version');
         }
-        $digest = self::channelOrderDigest([$items, $destination, $version]);
-        return $this->transaction(function () use ($token, $items, $destination, $reference, $version, $digest): array {
+        $digest = self::channelOrderDigest($region === null ? [$items, $destination, $version] : [$items, $destination, $version, $region]);
+        return $this->transaction(function () use ($token, $items, $destination, $region, $reference, $version, $digest): array {
             $channel = $this->channelOrderCredential($token, lock: true);
             $existing = $this->channelOrderRow($channel, $reference, lock: true);
             if ($existing) {
@@ -85,7 +85,7 @@ trait ChannelOrderOperations
             if ($this->paymentChannels->checkoutProvider === null) {
                 throw new ChannelOrderError(503, 'checkout_unavailable');
             }
-            $priced = $this->priceChannelOrder($channel, $items, $destination);
+            $priced = $this->priceChannelOrder($channel, $items, $destination, $region);
             if (!hash_equals(self::channelOrderDigest($priced), $version)) {
                 throw new ChannelOrderError(409, 'quote_changed');
             }
@@ -193,7 +193,7 @@ trait ChannelOrderOperations
         return $channel;
     }
 
-    private function priceChannelOrder(array $channel, array $items, string $destination): array
+    private function priceChannelOrder(array $channel, array $items, string $destination, ?string $region): array
     {
         $shop = $this->one('SELECT status FROM shops WHERE id=? FOR UPDATE', [$channel['shop_id']]);
         if (($shop['status'] ?? null) !== 'active') {
@@ -212,7 +212,12 @@ trait ChannelOrderOperations
             $cart[(int) $product['id']] = $quantity;
         }
         try {
-            return $this->priceCart(null, $cart, 'web', $destination, null, true, [], [], 0);
+            if ($region !== null) {
+                $this->deliveryRegionName($region, true);
+            }
+            return $this->priceCart(null, $cart, 'web', $destination, null, true, [], [], 0, region: $region);
+        } catch (DeliveryAddressViolation) {
+            throw new ChannelOrderError(422, 'invalid_region_code');
         } catch (RuleViolation) {
             throw new ChannelOrderError(409, 'order_unavailable');
         }
@@ -246,13 +251,17 @@ trait ChannelOrderOperations
 
     private static function channelOrderInput(array $request, bool $placing = false): array
     {
-        $allowed = $placing ? ['items', 'destination', 'reference', 'quote_version'] : ['items', 'destination'];
+        $allowed = $placing ? ['items', 'destination', 'region_code', 'reference', 'quote_version'] : ['items', 'destination', 'region_code'];
         $lines = $request['items'] ?? null;
         $destination = $request['destination'] ?? null;
+        $region = $request['region_code'] ?? null;
         if (array_diff(array_keys($request), $allowed) || !is_array($lines) || !array_is_list($lines)
             || !$lines || count($lines) > 30 || !is_string($destination) || !preg_match('//u', $destination)
             || preg_match('/[\x00-\x1f\x7f]/', $destination) || trim($destination) === '' || strlen($destination) > 250) {
             throw new ChannelOrderError(422, 'invalid_order');
+        }
+        if (array_key_exists('region_code', $request) && (!is_string($region) || !preg_match('/^[0-9]{2}$/D', $region))) {
+            throw new ChannelOrderError(422, 'invalid_region_code');
         }
         $items = [];
         foreach ($lines as $line) {
@@ -269,7 +278,7 @@ trait ChannelOrderOperations
             $items[$sku] = $quantity;
         }
         ksort($items, SORT_STRING);
-        return [$items, trim($destination)];
+        return [$items, trim($destination), $region];
     }
 
     private static function channelOrderReference(mixed $reference): string

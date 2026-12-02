@@ -91,6 +91,11 @@ $fulfillment = $chosenChannel === 'store' && $chosenLocation !== null ? 'store:'
                 <?php if (isset($quote['previous'])): ?>
                     <p role="status">原应付 <?= cash($quote['previous']['total']) ?>。请查看本次明细。</p>
                 <?php endif; ?>
+                <?php $quotedShop = reset($quote['shops']);
+                if (isset($quotedShop['delivery_commitment'])):
+                    $commitment = $quotedShop['delivery_commitment'];
+                    require __DIR__ . '/delivery_commitment.php';
+                endif; ?>
                 <dl class="totals">
                     <dt>商品小计</dt><dd><?= cash($quote['subtotal']) ?></dd>
                     <dt>优惠</dt><dd><?= cash(-$quote['discount']) ?></dd>

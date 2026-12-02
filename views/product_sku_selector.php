@@ -1,7 +1,7 @@
 <?php if (count($fulfillments) > 1): ?>
     <div class="catalog-variants" role="group" aria-label="选择履约与门店">
         <?php foreach ($fulfillments as $method => $label): ?>
-            <a href="<?= e(catalogProductUrl((int) $p['id'], $method)) ?>"<?= $method === $productFulfillment ? ' aria-current="true"' : '' ?>>
+            <a href="<?= e(catalogProductUrl((int) $p['id'], $method, $productRegion)) ?>"<?= $method === $productFulfillment ? ' aria-current="true"' : '' ?>>
                 <?= e($label) ?>
             </a>
         <?php endforeach; ?>
@@ -15,7 +15,7 @@
             $current = $variant['id'] === $p['id'] ? ' aria-current="true"' : '';
             ?>
             <?php if ($stock > 0): ?>
-                <a href="<?= e(catalogProductUrl((int) $variant['id'], $productFulfillment)) ?>"<?= $current ?>><?= e($label) ?></a>
+                <a href="<?= e(catalogProductUrl((int) $variant['id'], $productFulfillment, $productRegion)) ?>"<?= $current ?>><?= e($label) ?></a>
             <?php else: ?>
                 <span aria-disabled="true"<?= $current ?>><?= e($label) ?> · <?= $productFulfillment === 'auto' ? '暂无可售现货' : '当前履约方式不可购' ?></span>
             <?php endif; ?>

@@ -136,6 +136,10 @@ foreach ($orders as $order) {
                     <?= badge($merchantOrder['fulfillment_status']) ?></h3>
                     <strong><?= cash($merchantOrder['total']) ?></strong></div>
                 <?php if ($merchantOrder['tracking']): ?><p class="muted">履约单号 <?= e($merchantOrder['tracking']) ?></p><?php endif; ?>
+                <?php if ($merchantOrder['delivery_commitment'] !== null):
+                    $commitment = json_decode($merchantOrder['delivery_commitment'], true, flags: JSON_THROW_ON_ERROR);
+                    require __DIR__ . '/delivery_commitment.php';
+                endif; ?>
                 <?php if ($merchantOrder['fulfillment_channel'] === 'web'):
                     ?><p class="muted">子订单 #<?= e($merchantOrder['id']) ?> · 含运费 <?= cash($merchantOrder['shipping']) ?></p><?php
                     ?><p class="muted">配送地址 <?= e($order['destination']) ?></p><?php

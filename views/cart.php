@@ -270,6 +270,10 @@
                                 <?php elseif ($mixedQuote): ?>
                                     <small>配送地址 <?= e($quote['destination']) ?></small>
                                 <?php endif; ?>
+                                <?php if (isset($shopQuote['delivery_commitment'])):
+                                    $commitment = $shopQuote['delivery_commitment'];
+                                    require __DIR__ . '/delivery_commitment.php';
+                                endif; ?>
                             </div>
                         <?php endforeach; ?>
                     </div>

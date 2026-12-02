@@ -163,6 +163,41 @@ function cents(string $key = 'price'): int
     return (int) $matches[1] * 100 + (int) str_pad($matches[2] ?? '', 2, '0');
 }
 
+function freightDeliverySettings(): ?array
+{
+    if (input('delivery_settings') !== '1') {
+        return null;
+    }
+    $slots = $_POST['region_rules'] ?? [];
+    if (!is_array($slots) || count($slots) > Commerce::MAX_REGIONAL_FREIGHT_RULES) {
+        throw new RuleViolation('请检查区域运费规则。');
+    }
+    $rules = [];
+    foreach ($slots as $slot) {
+        if (!is_string($slot) || !preg_match('/^[0-9]{1,6}$/D', $slot)) {
+            throw new RuleViolation('请检查区域运费规则。');
+        }
+        $region = input("region_$slot");
+        if ($region === '') {
+            continue;
+        }
+        $kind = input("kind_$slot");
+        $rules[] = [
+            'region_code' => $region, 'kind' => $kind,
+            'warehouse_id' => input("warehouse_$slot") === '' ? null : number("warehouse_$slot"),
+            'priority' => number("priority_$slot", 0, 1000),
+            'base_fee' => $kind === 'rate' ? cents("fee_$slot") : null,
+            'free_threshold' => $kind === 'rate' && input("threshold_$slot") !== '' ? cents("threshold_$slot") : null,
+        ];
+    }
+    $service = null;
+    if (input('dispatch_min') !== '' || input('dispatch_max') !== '' || trim(input('returns')) !== '') {
+        $service = ['dispatch_min_days' => number('dispatch_min', 0, 90),
+            'dispatch_max_days' => number('dispatch_max', 0, 90), 'returns' => input('returns')];
+    }
+    return ['regions' => $rules, 'service' => $service];
+}
+
 function procurementFormQuantities(): array
 {
     $quantities = filter_var($_POST['qty'] ?? null,FILTER_VALIDATE_INT,FILTER_REQUIRE_ARRAY);
@@ -898,8 +933,10 @@ try {
                     $app->setWarehouseAddress($id, number('warehouse'), input('address'));
                     break;
                 case 'freight_publish':
+                    $next = 'merchant';
+                    $nextFragment = 'freight';
                     $app->publishFreightPolicy($id, number('revision', 0), input('strategy'), cents('base_fee'),
-                        input('free_threshold') === '' ? null : cents('free_threshold'));
+                        input('free_threshold') === '' ? null : cents('free_threshold'), freightDeliverySettings());
                     break;
                 case 'preorder_create':
                     $app->createPreorder($id, number('product'), number('warehouse'), input('code'),

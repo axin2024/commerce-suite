@@ -103,6 +103,7 @@ jobs:
           php tests/mixed_fulfillment.php
           php tests/cart_checkout.php
           python3 tests/cart_checkout_web.py
+          php tests/regional_delivery.php
       - name: Run catalog channel HTTP checks
         env:
           COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4

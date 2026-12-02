@@ -327,6 +327,8 @@ th { background: #eef1e8; color: var(--ink); }
 .shop-cost { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .75rem; margin-block: .55rem; }
 .shop-cost strong { overflow-wrap: anywhere; }
 .shop-cost small { grid-column: 1 / -1; color: var(--muted); }
+.shop-cost .delivery-commitment, .shop-cost .delivery-service { grid-column: 1 / -1; }
+[data-rule] { min-width: 0; margin-block: .65rem; border: 1px solid var(--line); border-radius: 8px; }
 .checkout-total { border-top: 1px solid var(--line); padding-top: .5rem; color: var(--ink); }
 .checkout-total strong { font-size: 1.4rem; }
 .cart-dock { display: none; }

@@ -27,6 +27,9 @@
     $requestedFulfillment = $_GET['fulfillment'] ?? '';
     $productFulfillment = is_string($requestedFulfillment) && isset($fulfillments[$requestedFulfillment])
         ? $requestedFulfillment : 'auto';
+    $regions = $p['delivery'] ? array_column($app->deliveryRegions(), 'name', 'code') : [];
+    $requestedRegion = $_GET['region'] ?? '';
+    $productRegion = is_string($requestedRegion) && preg_match('/^[0-9]{2}$/D', $requestedRegion) ? $requestedRegion : '';
     $available = Commerce::catalogPurchaseStock($p, $pickupStock[$p['id']] ?? [], $productFulfillment);
     $channelFilter = '';
     $batches = $app->catalogPreorders([$p['id']], $channelFilter);
@@ -57,6 +60,7 @@
                 <?php if ($p['size'] !== ''): ?><div><dt>规格</dt><dd><?= e($p['size']) ?></dd></div><?php endif; ?>
                 <div><dt>履约方式</dt><dd><?= e(implode(' · ', array_keys(array_filter(['快递配送' => $p['delivery'], '门店自提' => $p['pickup']])))) ?></dd></div>
             </dl>
+            <?php require __DIR__ . '/product_delivery.php'; ?>
             <?php $attributeDetails = $app->catalogAttributeDetails((int) $p['release_id'], $p['category_id']); ?>
             <?php if ($attributeDetails['fields']): ?>
                 <section aria-label="商品参数和尺寸">
