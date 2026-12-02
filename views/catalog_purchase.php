@@ -4,7 +4,10 @@
 <?php if (in_array($role, ['guest', 'buyer'], true) && $available > 0): ?>
     <?php $cartProduct = (int) $p['id'];
     $cartPreference = 'auto';
-    if ($page === 'product' && !isset($cart[$cartProduct])) {
+    $chosenFulfillment = $productFulfillment ?? 'auto';
+    if ($chosenFulfillment !== 'auto') {
+        $cartPreference = $chosenFulfillment === 'web' ? 'web' : 'store';
+    } elseif ($page === 'product' && !isset($cart[$cartProduct])) {
         foreach (['web' => 'delivery', 'store' => 'pickup'] as $mode => $flag) {
             if ($p[$flag] && isset($cart[Commerce::cartLineKey($cartProduct, $mode)])) {
                 $cartPreference = $mode;
@@ -14,7 +17,11 @@
     }
     $cartKey = Commerce::cartLineKey($cartProduct, $cartPreference); ?>
     <?php form('cart'); echo field('product', $p['id']); ?>
-    <?php if ($page === 'product'): $cartSku = $p; require __DIR__ . '/cart_preference.php'; endif; ?>
+    <?php if ($page === 'product'):
+        echo field('fulfillment', $chosenFulfillment);
+        if ($chosenFulfillment === 'auto') { $cartSku = $p; require __DIR__ . '/cart_preference.php'; }
+        else { echo field('preference', $cartPreference); }
+    endif; ?>
     <div class="inline catalog-purchase">
         <input type="number" name="quantity" min="1" max="<?= min(99, $available) ?>"
                value="<?= min(99, $available, (int) ($cart[$cartKey] ?? 1)) ?>" aria-label="<?= e($p['name']) ?>的购买数量" required>

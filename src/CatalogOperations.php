@@ -436,12 +436,41 @@ trait CatalogOperations
 
     public function availablePickupForProduct(int $id): array
     {
-        return $this->rows("SELECT l.id,l.name,l.address,l.opening_hours FROM products p
+        return $this->rows("SELECT l.id,l.name,l.address,l.opening_hours,w.stock-w.reserved AS available FROM products p
             JOIN shops s ON s.id=p.shop_id AND s.status='active'
             JOIN product_releases r ON r.id=p.release_id AND r.pickup=1
             JOIN pickup_locations l ON l.shop_id=p.shop_id AND l.enabled=1
             JOIN warehouse_stock w ON w.product_id=p.id AND w.warehouse_id=l.warehouse_id
             WHERE p.id=? AND p.status='active' AND w.stock>w.reserved ORDER BY l.name,l.id", [$id]);
+    }
+
+    public function catalogPickupStock(int $shop, array $products): array
+    {
+        if (!$products) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($products), '?'));
+        $balances = $this->rows("SELECT p.id AS product_id,l.id AS location_id,b.stock-b.reserved AS available
+            FROM pickup_locations l JOIN warehouse_stock b ON b.warehouse_id=l.warehouse_id AND b.stock>b.reserved
+            JOIN products p ON p.id=b.product_id AND p.shop_id=l.shop_id AND p.status='active'
+            JOIN product_releases r ON r.id=p.release_id AND r.pickup=1
+            JOIN shops s ON s.id=l.shop_id AND s.status='active'
+            WHERE l.shop_id=? AND l.enabled=1 AND p.id IN ($placeholders)", [$shop, ...$products]);
+        $stock = [];
+        foreach ($balances as $balance) {
+            $stock[$balance['product_id']]['store:' . $balance['location_id']] = (int) $balance['available'];
+        }
+        return $stock;
+    }
+
+    public static function catalogPurchaseStock(array $product, array $pickupStock, string $fulfillment = 'auto'): int
+    {
+        $deliveryStock = $product['delivery'] ? max(0, $product['stock'] - $product['reserved']) : 0;
+        return match ($fulfillment) {
+            'auto' => max($deliveryStock, ...array_values($pickupStock ?: [0])),
+            'web' => $deliveryStock,
+            default => $pickupStock[$fulfillment] ?? 0,
+        };
     }
 
     public function catalogVariants(int $shopId, int $familyId): array

@@ -12,9 +12,9 @@ function catalogDemoPhoto(array $product): ?string
     return $photos[$product['shop_name']][$product['sku']] ?? null;
 }
 
-function catalogProductUrl(int $id): string
+function catalogProductUrl(int $id, string $fulfillment = 'auto'): string
 {
-    return '/?page=product&product=' . $id;
+    return '/?page=product&product=' . $id . ($fulfillment === 'auto' ? '' : '&fulfillment=' . rawurlencode($fulfillment));
 }
 
 function storefrontMediaUrl(int $id, bool $preview = false): string

@@ -231,8 +231,11 @@ th { background: #eef1e8; color: var(--ink); }
 .product .product-price span { font-size: .75rem; }
 .product form { margin-top: .7rem; }
 .catalog-variants { display: flex; flex-wrap: wrap; gap: .35rem; margin-block: .75rem; }
-.catalog-variants a { border: 1px solid var(--line); border-radius: .45rem; padding: .25rem .45rem; overflow-wrap: anywhere; }
-.catalog-variants a[aria-current] { border-color: currentColor; font-weight: 650; }
+.catalog-variants > * { border: 1px solid var(--line); border-radius: .45rem; padding: .35rem .5rem; overflow-wrap: anywhere; }
+.catalog-variants [aria-current] { border-color: currentColor; font-weight: 650; }
+.catalog-variants [aria-disabled] { color: var(--muted); background: var(--paper); }
+.direct-sku-picture { width: min(9rem, 100%); margin-block-end: .7rem; }
+.direct-sku-picture img { display: block; width: 100%; height: auto; }
 .fulfillment-tags { display: flex; flex-wrap: wrap; gap: .35rem; }
 .fulfillment-tags span { padding: .12rem .5rem; border: 1px solid var(--line); border-radius: 1rem; color: #46584b; font-size: .78rem; }
 .product-price strong, .totals dd, .shop-cost, .bid-compare td { font-variant-numeric: tabular-nums; }

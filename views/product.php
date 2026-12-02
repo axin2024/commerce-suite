@@ -14,8 +14,20 @@
     $photo = catalogDemoPhoto($p);
     $gallery = $app->releaseMedia((int) $p['release_id']);
     $detailBlocks = $app->releaseDetailBlocks((int) $p['release_id']);
-    $available = max(0, (int) $p['stock'] - (int) $p['reserved']);
-    $variants = $p['family_id'] === null ? [] : $app->catalogVariants((int) $p['shop_id'], (int) $p['family_id']);
+    $variants = $p['family_id'] === null ? [$p] : $app->catalogVariants((int) $p['shop_id'], (int) $p['family_id']);
+    $locations = in_array(1, array_column($variants, 'pickup')) ? $app->catalogPickupLocations((int) $p['shop_id']) : [];
+    $pickupStock = $locations ? $app->catalogPickupStock((int) $p['shop_id'], array_column($variants, 'id')) : [];
+    $fulfillments = ['auto' => '全部履约方式'];
+    if (in_array(1, array_column($variants, 'delivery'))) {
+        $fulfillments['web'] = '快递配送';
+    }
+    foreach ($locations as $location) {
+        $fulfillments['store:' . $location['id']] = $location['name'] . '自提';
+    }
+    $requestedFulfillment = $_GET['fulfillment'] ?? '';
+    $productFulfillment = is_string($requestedFulfillment) && isset($fulfillments[$requestedFulfillment])
+        ? $requestedFulfillment : 'auto';
+    $available = Commerce::catalogPurchaseStock($p, $pickupStock[$p['id']] ?? [], $productFulfillment);
     $channelFilter = '';
     $batches = $app->catalogPreorders([$p['id']], $channelFilter);
     ?>
@@ -38,16 +50,7 @@
             <p class="product-shop"><?php if ($p['storefront_slug']): ?><a href="<?= e(storefrontUrl($p['storefront_slug'])) ?>"><?= e($p['storefront_title']) ?></a><?php else: ?><?= e($p['shop_name']) ?><?php endif; ?></p>
             <h1 id="product-title"><?= e($p['name']) ?></h1>
             <div class="product-price"><strong><?= cash($p['price']) ?></strong><span><?= $available ? '可售 ' . $available . ' 件' : '现货售罄' ?></span></div>
-            <?php if ($p['pickup']): ?>
-                <p>有货自提门店 · <?= e(implode('、', array_column($app->availablePickupForProduct((int)$p['id']), 'name')) ?: '暂无') ?></p>
-            <?php endif; ?>
-            <?php if (count($variants) > 1): ?>
-                <div class="catalog-variants" role="group" aria-label="选择规格">
-                    <?php foreach ($variants as $variant): ?>
-                        <a href="<?= e(catalogProductUrl((int) $variant['id'])) ?>"<?= $variant['id'] === $p['id'] ? ' aria-current="true"' : '' ?>><?= e(implode(' · ', array_filter([$variant['color'], $variant['size'], $variant['sku']]))) ?></a>
-                    <?php endforeach; ?>
-                </div>
-            <?php endif; ?>
+            <?php require __DIR__ . '/product_sku_selector.php'; ?>
             <dl class="product-facts">
                 <div><dt>商品编号</dt><dd><?= e($p['sku']) ?></dd></div>
                 <?php if ($p['color'] !== ''): ?><div><dt>颜色</dt><dd><?= e($p['color']) ?></dd></div><?php endif; ?>
@@ -64,14 +67,14 @@
             <?php require __DIR__ . '/catalog_purchase.php'; ?>
             <?php if ($role === 'buyer'): ?>
                 <?php form('favorite_save'); echo field('product', $p['id']); ?><button class="secondary">收藏商品</button></form>
-                <?php $wishLocations = $p['pickup'] ? $app->catalogPickupLocations((int) $p['shop_id']) : []; ?>
+                <?php $wishLocations = $p['pickup'] ? $locations : []; ?>
                 <?php if ($p['delivery'] || $wishLocations): ?>
-                    <details><summary>到货提醒</summary>
+                    <details id="restock"<?= $available === 0 ? ' open' : '' ?>><summary>到货提醒</summary>
                         <?php form('wish_save'); echo field('product', $p['id']), field('notify', 1); ?>
                         <label>订阅渠道<select name="location">
                             <?php if ($p['delivery']): ?><option value="web">快递配送</option><?php endif; ?>
                             <?php foreach ($wishLocations as $wishLocation): ?>
-                                <option value="<?= e($wishLocation['id']) ?>"><?= e($wishLocation['name']) ?></option>
+                                <option value="<?= e($wishLocation['id']) ?>"<?= $productFulfillment === 'store:' . $wishLocation['id'] ? ' selected' : '' ?>><?= e($wishLocation['name']) ?></option>
                             <?php endforeach; ?>
                         </select></label>
                         <button class="secondary">订阅到货</button></form>

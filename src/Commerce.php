@@ -709,7 +709,7 @@ final class Commerce
                 throw new RuleViolation('有商品不支持当前履约方式，请调整商品或渠道。');
             }
             if ($batchId === null && (int) $product['stock'] - (int) $product['reserved'] < $quantity) {
-                throw new RuleViolation($product['name'] . '可用库存不足，最多可购 ' . max(0, $product['stock'] - $product['reserved']) . ' 件。');
+                throw new InventoryUnavailable($product['name'] . '可用库存不足，最多可购 ' . max(0, $product['stock'] - $product['reserved']) . ' 件。');
             }
             $shopId = (int) $shop['id'];
             $group = $mixed ? "$shopId:$mode" : $shopId;
@@ -743,13 +743,13 @@ final class Commerce
                 $alreadyAllocated = $allocated[$productId] ?? [];
                 try {
                     $allocation = $this->allocateWarehouses($productId, $quantity, $pickupWarehouse, $lock, $alreadyAllocated);
-                } catch (RuleViolation $error) {
+                } catch (InventoryUnavailable $error) {
                     $methods = $pickupWarehouse === null ? []
                         : $this->pickupStockAlternatives($product, $quantity, $pickupWarehouse, $alreadyAllocated);
                     if (!$methods) {
                         throw $error;
                     }
-                    throw new RuleViolation($error->getMessage() . ' 仍可选择' . implode('、', $methods) . '。');
+                    throw new InventoryUnavailable($error->getMessage() . ' 仍可选择' . implode('、', $methods) . '。');
                 }
                 foreach ($allocation as $warehouse => $units) {
                     $allocated[$productId][$warehouse] = ($allocated[$productId][$warehouse] ?? 0) + $units;
@@ -997,6 +997,10 @@ final class Commerce
                     $current['shipping_address'] = $shipping;
                 }
             } catch (RuleViolation $error) {
+                if ($directDraft !== null && $error instanceof InventoryUnavailable) {
+                    $this->invalidateDirectQuote($directDraft, $token);
+                    return $error;
+                }
                 if ($snapshot['channel'] !== 'mixed') {
                     throw $error;
                 }

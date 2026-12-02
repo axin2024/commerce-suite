@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+final class InventoryUnavailable extends RuleViolation {}
+
 trait InventoryOperations
 {
     public function createWarehouse(int $merchant, string $code, string $name, string $address): int
@@ -122,7 +124,7 @@ trait InventoryOperations
                 return $allocation;
             }
         }
-        throw new RuleViolation('选定履约方式的仓库库存不足，当前这行最多可购 ' . ($requested - $quantity) . ' 件，请调整数量或渠道。');
+        throw new InventoryUnavailable('选定履约方式的仓库库存不足，当前这行最多可购 ' . ($requested - $quantity) . ' 件，请调整数量或渠道。');
     }
 
     private function pickupStockAlternatives(array $product, int $quantity, int $warehouse, array $alreadyAllocated): array

@@ -208,11 +208,11 @@ function loginAs(Commerce $app, array $user): void
     }
     if ($user['role'] === 'buyer' && $direct && $direct['expires'] > time()) {
         try {
-            $draft = $app->startDirectCheckout((int) $user['id'], $direct['product'], $direct['quantity']);
+            $draft = $app->startDirectCheckout((int) $user['id'], $direct['product'], $direct['quantity'], $direct['fulfillment'] ?? 'auto');
             redirect('direct_checkout', ['draft' => $draft]);
         } catch (RuleViolation $error) {
             $_SESSION['failure'] = $error->getMessage();
-            redirect('product', ['product' => $direct['product']]);
+            redirect('product', ['product' => $direct['product'], 'fulfillment' => $direct['fulfillment'] ?? 'auto']);
         }
     }
 }
@@ -555,13 +555,19 @@ try {
                 case 'direct_start':
                     $product = number('product');
                     $quantity = number('quantity', 1, 99);
-                    if ($role === 'guest') {
-                        $_SESSION['direct_intent'] = ['product' => $product, 'quantity' => $quantity, 'expires' => time() + 1800];
-                        redirect('account');
-                    }
                     $next = 'product';
                     $nextParams = ['product' => $product];
-                    redirect('direct_checkout', ['draft' => $app->startDirectCheckout($id, $product, $quantity)]);
+                    $fulfillment = input('fulfillment', 'auto');
+                    if (!preg_match('/\A(?:auto|web|store:[1-9][0-9]{0,18})\z/', $fulfillment)) {
+                        throw new RuleViolation('请选择有效的履约方式和自提门店。');
+                    }
+                    $nextParams['fulfillment'] = $fulfillment;
+                    if ($role === 'guest') {
+                        $_SESSION['direct_intent'] = ['product' => $product, 'quantity' => $quantity,
+                            'fulfillment' => $fulfillment, 'expires' => time() + 1800];
+                        redirect('account');
+                    }
+                    redirect('direct_checkout', ['draft' => $app->startDirectCheckout($id, $product, $quantity, $fulfillment)]);
                 case 'direct_quote':
                 case 'direct_place':
                     $next = 'direct_checkout';

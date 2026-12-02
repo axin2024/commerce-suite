@@ -84,6 +84,7 @@ jobs:
           php tests/public_catalog.php
           php tests/catalog_attributes.php
           php tests/product_detail_content.php
+          php tests/sku_checkout.php
           php -S 127.0.0.1:8080 -t public > /tmp/commerce-market-v6.log 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
