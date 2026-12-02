@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= $page === 'product' && $catalogProduct ? e($catalogProduct['name']) . ' · ' : '' ?><?= $page === 'store' && $storefront ? e($storefront['title']) . ' · ' : '' ?>Commerce Suite · 全渠道电商</title>
     <link rel="stylesheet" href="/app.css">
+    <?php if (in_array($page, ['orders', 'cashier'], true)): ?><script src="/payment-countdown.js" defer></script><?php endif; ?>
 </head>
 <body<?= in_array($page, ['home', 'product', 'cart', 'direct_checkout', 'store'], true) ? ' class="storefront"' : '' ?>>
 <a class="skip-link" href="#main-content">跳至正文</a>

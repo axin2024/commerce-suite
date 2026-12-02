@@ -18,16 +18,25 @@ function same(mixed $expected, mixed $actual, string $scenario): void
     $checks++;
 }
 
-function denied(callable $operation, string $scenario): void
+function denied(callable $operation, string $scenario, string $message = ''): void
 {
     global $checks;
     try {
         $operation();
-    } catch (RuleViolation) {
+    } catch (RuleViolation $error) {
+        if ($message !== '' && !str_contains($error->getMessage(), $message)) {
+            throw new RuntimeException($scenario . ': ' . $error->getMessage(), previous: $error);
+        }
         $checks++;
         return;
     }
     throw new RuntimeException('Expected rejection: ' . $scenario);
+}
+
+function sandboxCapture(Commerce $app, string $token, string $reference, int $amount, string $currency = 'CNY'): array
+{
+    $digest = hash('sha256', json_encode([$token, $reference, $amount, $currency], JSON_THROW_ON_ERROR));
+    return $app->recordSandboxReceipt($token, $reference, $currency, $amount, $digest);
 }
 
 if (!demoEnabled() || !str_ends_with((string) $db->query('SELECT DATABASE()')->fetchColumn(), '_test')) {
@@ -42,7 +51,7 @@ if ($worker==='receipt-interrupt-worker') {
     fgets(STDIN);
     exit;
 }
-if (in_array($worker, ['race-worker', 'pickup-worker', 'preorder-worker', 'settlement-worker', 'bill-worker', 'freight-worker',
+if (in_array($worker, ['race-worker', 'close-worker', 'pickup-worker', 'preorder-worker', 'settlement-worker', 'bill-worker', 'freight-worker',
     'refund-worker','procurement-award-worker'], true)) {
     echo "ready\n";
     fgets(STDIN);
@@ -54,6 +63,14 @@ if (in_array($worker, ['race-worker', 'pickup-worker', 'preorder-worker', 'settl
         } elseif ($worker === 'race-worker') {
             $app->place((int) $argv[2], $argv[3]);
             echo "placed\n";
+        } elseif ($worker === 'close-worker') {
+            if ($argv[2] === 'expire') {
+                echo 'expired-' . $app->expireOrders() . "\n";
+            } elseif ($argv[2] === 'capture') {
+                echo sandboxCapture($app, $argv[3], $argv[4], (int) $argv[5])['status'] . "\n";
+            } else {
+                echo $app->cancel((int) $argv[3], (int) $argv[4]) ? "cancelled\n" : "already-closed\n";
+            }
         } elseif ($worker === 'pickup-worker') {
             echo $app->redeemPickup((int) $argv[2], (int) $argv[3], (int) $argv[4], $argv[5]) ? "redeemed\n" : "already-redeemed\n";
         } elseif ($worker === 'settlement-worker') {
@@ -921,6 +938,14 @@ same(1, count($app->rows("SELECT id FROM ledger WHERE merchant_order_id=? AND ki
 same(1, count($app->rows("SELECT id FROM audit_log WHERE entity_id=? AND action='pickup.redeemed'", [$eastOrder])),
     'simultaneous scans record one successful audit event');
 same([[$main, 0, 0], [$east, 1, 0]], $multiBalance(), 'pickup completion leaves the paid warehouse balance unchanged');
+$app->savePickupLocation($north, $eastPickup, 0, 'EAST', '东区自提门店', '东区 16 号', true);
+denied(fn() => $app->quote($buyer, [$multiSku => 1], 'store', '', pickupLocations: $northLocations),
+    'an empty pickup location points to available alternatives', '仍可选择快递配送、到「东区自提门店」自提');
+$alternativeQuote = $app->quote($buyer, [$multiSku => 1], 'store', '', pickupLocations: $eastLocations);
+same([$east => 1], $alternativeQuote['items'][$multiSku]['allocation'], 'suggested store really has the requested unit');
+$app->savePickupLocation($north, $eastPickup, 0, 'EAST', '东区自提门店', '东区 16 号', false);
+denied(fn() => $app->quote($buyer, [$multiSku => 1], 'store', '', pickupLocations: $northLocations),
+    'closed pickup locations are absent from alternatives', '仍可选择快递配送。');
 
 $raceRelease = $app->submitSku($north, 0, "R-$tag", '最后一件', 200, 1, $home, '并发用例', '', '', true, true);
 $race = $app->reviewSku($admin, $raceRelease, true);
@@ -931,11 +956,33 @@ same(['placed', 'unavailable'], $outcomes, 'simultaneous checkout never oversell
 $holdingOrder = $app->rows('SELECT o.id,o.buyer_id FROM orders o JOIN merchant_orders m ON m.order_id=o.id
     JOIN order_items i ON i.merchant_order_id=m.id WHERE i.product_id=?', [$race])[0];
 $expired = (int) $holdingOrder['id'];
+$warehouseBalance = static fn(int $product, ?int $warehouse = null): array => $app->rows('SELECT stock,reserved,stock-reserved AS available
+    FROM warehouse_stock WHERE product_id=? AND warehouse_id=?', [$product, $warehouse ?? $main])[0];
+$heldAllocation = static fn(int $order): array => $app->rows('SELECT a.id,a.order_item_id,a.warehouse_id,a.quantity,a.state
+    FROM order_inventory_allocations a JOIN order_items i ON i.id=a.order_item_id
+    JOIN merchant_orders m ON m.id=i.merchant_order_id WHERE m.order_id=? ORDER BY a.id', [$order]);
+same(['stock' => 1, 'reserved' => 1, 'available' => 0], $warehouseBalance($race), 'the winner holds the only available unit in the selected warehouse');
+$originalHold = $heldAllocation($expired);
+same([[$main, 1, 'held']], array_map(static fn(array $row): array => [$row['warehouse_id'], $row['quantity'], $row['state']], $originalHold),
+    'the winning order has one allocation for the original warehouse');
 $db->prepare('UPDATE orders SET expires_at=UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE id=?')->execute([$expired]);
 denied(fn() => $app->demoPay((int) $holdingOrder['buyer_id'], $expired, "expired-$tag", 200), 'late receipt cannot resurrect expired order');
 same(true, $app->expireOrders() >= 1, 'expiry worker processed order');
 same(0, (int) $app->rows('SELECT reserved FROM products WHERE id=?', [$race])[0]['reserved'], 'expired stock released');
 same(false, $app->cancel($expired), 'expiry replay is a no-op');
+same(0, $app->expireOrders(), 'the expiry worker has no second release to apply');
+$originalHold[0]['state'] = 'released';
+same($originalHold, $heldAllocation($expired), 'the original item and warehouse identify the release after replay');
+same(['stock' => 1, 'reserved' => 0, 'available' => 1], $warehouseBalance($race), 'exactly one unit becomes available again');
+
+$manualQuote = $app->quote($buyer, [$race => 1], 'store', '', pickupLocations: $northLocations);
+$manualOrder = $app->place($buyer, $manualQuote['token']);
+denied(fn() => $app->quote($otherBuyer, [$race => 1], 'store', '', pickupLocations: $northLocations), 'the last unit cannot be quoted while held');
+same(true, $app->cancel($manualOrder, $buyer), 'the buyer can manually release the last unit');
+same('buyer', $app->buyerCashier($buyer, $manualOrder)['close_reason'], 'the cashier shows the source of a manual cancellation');
+denied(fn() => $app->demoPay($buyer, $manualOrder, "manual-closed-$tag", $manualQuote['total']), 'manual cancellation blocks payment');
+$newBuyerQuote = $app->quote($otherBuyer, [$race => 1], 'store', '', pickupLocations: $northLocations);
+same([$main => 1], $newBuyerQuote['items'][$race]['allocation'], 'another buyer can quote the restored unit');
 
 $mixedBuyers = [$app->register("mixed-a-$tag@example.test", $pw), $app->register("mixed-b-$tag@example.test", $pw)];
 $mixedQuotes = [];
@@ -984,10 +1031,8 @@ denied(fn() => $app->demoPay($buyer, $newOrder, "pay-$tag", 8100), 'gateway refe
 same(true, $app->cancel($newOrder, $buyer), 'buyer can release an unpaid order');
 
 $intent = static fn(int $id): string => $app->rows('SELECT payment_token FROM orders WHERE id=?', [$id])[0]['payment_token'];
-$receipt = static function (string $token, string $reference, int $amount, string $currency = 'CNY') use ($app): array {
-    $digest = hash('sha256', json_encode([$token, $reference, $amount, $currency], JSON_THROW_ON_ERROR));
-    return $app->recordSandboxReceipt($token, $reference, $currency, $amount, $digest);
-};
+$receipt = static fn(string $token, string $reference, int $amount, string $currency = 'CNY'): array =>
+    sandboxCapture($app, $token, $reference, $amount, $currency);
 $resaleQuote = $app->quote($otherBuyer, [$race => 1], 'store', '', pickupLocations: $northLocations);
 $resaleOrder = $app->place($otherBuyer, $resaleQuote['token']);
 $wrongReceipt = $receipt($intent($resaleOrder), "currency-$tag", 200, 'USD');
@@ -1351,11 +1396,26 @@ same(['balance' => 199, 'held' => 150, 'available' => 49], $accountPoints(), 'sp
 same(true, $app->cancel($holdOrder, $loyalCustomer), 'cancelling a waiting order releases its points');
 same(false, $app->cancel($holdOrder, $loyalCustomer), 'replayed cancellation is idempotent');
 same(['balance' => 199, 'held' => 0, 'available' => 199], $accountPoints(), 'cancel releases the original hold exactly once');
-$timeoutQuote = $loyalQuote(100);
+$closeCouponRevision = $app->publishPromotion($admin, "close-$tag", '关单验收券', 500, 100, true, true);
+$closeCoupon = (int) $app->rows('SELECT promotion_id FROM promotion_revisions WHERE id=?', [$closeCouponRevision])[0]['promotion_id'];
+$app->claimCoupon($loyalCustomer, $closeCoupon);
+$beforeClose = [$warehouseBalance($loyalSku), $warehouseBalance($b, $foreignWarehouse)];
+$timeoutQuote = $app->quote($loyalCustomer, [$loyalSku => 3, $b => 1], 'store', '', $closeCoupon, $bothLocations, points: 100);
 $timeoutOrder = $app->place($loyalCustomer, $timeoutQuote['token']);
+same('held', $couponState($loyalCustomer, $closeCoupon), 'pending order holds the issued coupon');
+same(['balance' => 199, 'held' => 100, 'available' => 99], $accountPoints(), 'pending order holds the original points amount');
 $db->prepare('UPDATE orders SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE id=?')->execute([$timeoutOrder]);
-$app->expireOrders();
-same('cancelled', $app->rows('SELECT status FROM orders WHERE id=?', [$timeoutOrder])[0]['status'], 'expiry worker closes waiting points order');
+$closure = compete('close-worker', [['expire'], ['cancel', $timeoutOrder, $loyalCustomer]]);
+same(true, in_array($closure, [['already-closed', 'expired-1'], ['cancelled', 'expired-0']], true), 'only one of manual cancellation and the expiry job can release');
+same(0, $app->expireOrders(), 'replaying expiry does not release any order again');
+same(['cancelled', 'expired'], array_values(array_intersect_key($app->buyerCashier($loyalCustomer, $timeoutOrder),
+    array_flip(['status', 'close_reason']))), 'expiry wins the displayed reason after the deadline regardless of which worker closed');
+same($beforeClose, [$warehouseBalance($loyalSku), $warehouseBalance($b, $foreignWarehouse)], 'both warehouse balances are restored exactly');
+same(['released', 'released'], array_column($heldAllocation($timeoutOrder), 'state'), 'one close releases both original inventory allocations');
+same('available', $couponState($loyalCustomer, $closeCoupon), 'closing returns the original coupon');
+same([['kind' => 'hold', 'held_delta' => 100], ['kind' => 'cancel', 'held_delta' => -100]],
+    $app->rows('SELECT kind,held_delta FROM loyalty_entries WHERE order_id=? ORDER BY id', [$timeoutOrder]), 'one and only one points release is written');
+same(1, count($app->rows("SELECT id FROM audit_log WHERE action='order.cancelled' AND entity_id=?", [$timeoutOrder])), 'one close event carries the original release reason');
 same('refund_required', $receipt($intent($timeoutOrder), "loyal-late-$tag", $timeoutQuote['total'])['status'],
     'late capture cannot take the released points');
 same(['balance' => 199, 'held' => 0, 'available' => 199], $accountPoints(), 'expiry and late capture preserve the released balance');
@@ -1608,6 +1668,24 @@ $legacyAccepted = $receiveTracking(array_replace($trackingEvent, [
 same($legacyShipment, $legacyAccepted['shipment_id'], 'a newly configured carrier can finish a previously unbound shipment');
 same('carrier', $app->rows('SELECT tracking_source FROM shipments WHERE id=?', [$legacyShipment])[0]['tracking_source'],
     'first external receipt permanently binds the pending parcel to the carrier');
+
+$captureRaceRelease = $app->submitSku($north, 0, "CLOSE-$tag", '关单收款争用', 800, 1, $home, '关单并发用例', '', '', true, true);
+$captureRaceSku = $app->reviewSku($admin, $captureRaceRelease, true);
+$captureRaceQuote = $app->quote($buyer, [$captureRaceSku => 1], 'store', '', pickupLocations: $northLocations);
+$captureRaceOrder = $app->place($buyer, $captureRaceQuote['token']);
+$captureRaceToken = $intent($captureRaceOrder);
+$captureRaceReference = "capture-close-$tag";
+$captureRace = compete('close-worker', [['cancel', $captureRaceOrder, $buyer],
+    ['capture', $captureRaceToken, $captureRaceReference, $captureRaceQuote['total']]]);
+$paidRace = $captureRace === ['accepted', 'already-closed'];
+same($paidRace ? ['accepted', 'already-closed'] : ['cancelled', 'refund_required'], $captureRace, 'cancellation and capture have exactly one order outcome');
+same($paidRace ? 'paid' : 'cancelled', $app->buyerCashier($buyer, $captureRaceOrder)['status'], 'the order agrees with the winning transaction');
+same($paidRace ? 'accepted' : 'refund_required', $receipt($captureRaceToken, $captureRaceReference, $captureRaceQuote['total'])['status'],
+    'the receipt replays without changing the captured payment outcome');
+same($paidRace ? 1 : 0, count($app->rows('SELECT id FROM payments WHERE order_id=?', [$captureRaceOrder])), 'only an accepted capture creates a payment');
+same([$paidRace ? 'consumed' : 'released'], array_column($heldAllocation($captureRaceOrder), 'state'), 'the original allocation settles exactly once');
+same(['stock' => $paidRace ? 0 : 1, 'reserved' => 0, 'available' => $paidRace ? 0 : 1], $warehouseBalance($captureRaceSku),
+    'the unit is either sold or returned to the same warehouse');
 
 putenv('APP_DEMO=0');
 denied(fn() => $app->place($buyer, $splitFreight($app, 1)['token']), 'external checkout requires a channel before reserving stock');

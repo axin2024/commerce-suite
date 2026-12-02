@@ -90,7 +90,7 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
             <summary><?= e($product['name']) ?> · <?= e($product['sku']) ?> · <?= cash($product['price']) ?> · <?= e([
                 'active' => '在售', 'draft' => '待发布', 'archived' => '已下架',
             ][$product['status']]) ?>
-                <span class="muted">在库 <?= e($product['stock']) ?> / 预留 <?= e($product['reserved']) ?></span>
+                <span class="muted">在库 <?= e($product['stock']) ?> · 预占 <?= e($product['reserved']) ?> · 可售 <?= e($product['stock'] - $product['reserved']) ?></span>
             </summary>
             <?php if ($product['latest_id']): ?>
                 <p class="muted">最新版本 #<?= e($product['latest_id']) ?> · <?= e($releaseStates[$product['review_state']]) ?>
@@ -103,7 +103,8 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
                 form('sku_stock');
                 echo field('product', $product['id']), field('version', $product['version']), field('warehouse', $warehouse['id']); ?>
                 <div class="inline">
-                    <label><?= e($warehouse['name']) ?>（预留 <?= e($balance['reserved']) ?>）
+                    <label><?= e($warehouse['name']) ?><?php if ($warehouse['pickup_location_name'] !== null): ?> · <?= e($warehouse['pickup_location_name']) ?><?= $warehouse['pickup_enabled'] ? '' : '（暂停自提）' ?><?php endif; ?>
+                        · 在库 <?= e($balance['stock']) ?> · 预占 <?= e($balance['reserved']) ?> · 可售 <?= e($balance['stock'] - $balance['reserved']) ?>
                         <input name="stock" type="number" min="<?= e($balance['reserved']) ?>" max="1000000000" value="<?= e($balance['stock']) ?>" required></label>
                     <button class="secondary">调整库存</button>
                 </div>

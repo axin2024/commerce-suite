@@ -53,7 +53,8 @@ def place():
     placed = buyer.submit("/?page=cart", "place", token=extract(quote, "token"))
     order = extract(forms(placed, "channel_pay")[0], "order")
     status_path = f"/?page=cashier&order={order}"
-    assert "待支付" in buyer.load(status_path + "&status=success")
+    pending = buyer.load(status_path + "&status=success")
+    assert "待支付" in pending and "付款剩余" in pending and forms(pending, "cancel")
     assert "未找到订单的支付记录" in other.load(status_path)
     assert "模拟支付" not in placed and "沙箱支付意图" not in placed
     assert "订单当前无法发起渠道支付" in other.submit("/?page=account", "channel_pay", order=order)
@@ -151,7 +152,9 @@ if os.environ.get("COMMERCE_TEST_RETURN_BROWSER"):
                                 "reversal_entry": links["退款冲正分录"]})], check=True)
 
 late_order, late_token = place()
-buyer.submit("/?page=account", "cancel", order=late_order)
+closed = buyer.submit("/?page=account", "cancel", order=late_order, from_cashier=1)
+assert "关单原因 · 买家取消" in closed and "原订单占用的库存、优惠券和积分已释放" in closed
+assert not forms(closed, "channel_pay") and not forms(closed, "cancel") and "查询原支付状态" in closed
 late = {**capture, "reference": "bridge-late-001", "token": late_token}
 status, pending_return = event(late)
 assert status == 200 and pending_return["status"] == "refund_required" and pending_return["payment_id"] is None

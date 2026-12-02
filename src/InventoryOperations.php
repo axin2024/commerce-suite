@@ -45,7 +45,9 @@ trait InventoryOperations
     public function merchantWarehouses(int $merchant): array
     {
         $actor = $this->shopActor($merchant, 'catalog');
-        return $this->rows("SELECT id,code,name,address FROM warehouses WHERE shop_id=? ORDER BY (code='MAIN') DESC,id",
+        return $this->rows("SELECT w.id,w.code,w.name,w.address,l.name AS pickup_location_name,l.enabled AS pickup_enabled
+            FROM warehouses w LEFT JOIN pickup_locations l ON l.warehouse_id=w.id AND l.shop_id=w.shop_id
+            WHERE w.shop_id=? ORDER BY (w.code='MAIN') DESC,w.id",
             [$actor['shop_id']]);
     }
 
@@ -121,6 +123,25 @@ trait InventoryOperations
             }
         }
         throw new RuleViolation('选定履约方式的仓库库存不足，当前这行最多可购 ' . ($requested - $quantity) . ' 件，请调整数量或渠道。');
+    }
+
+    private function pickupStockAlternatives(array $product, int $quantity, int $warehouse, array $alreadyAllocated): array
+    {
+        $available = $product['stock'] - $product['reserved'] - array_sum($alreadyAllocated);
+        $methods = $product['delivery'] && $available >= $quantity ? ['快递配送'] : [];
+        $locations = $this->rows('SELECT l.name,l.warehouse_id,b.stock-b.reserved AS available
+            FROM pickup_locations l JOIN warehouse_stock b ON b.warehouse_id=l.warehouse_id AND b.product_id=?
+            WHERE l.shop_id=? AND l.enabled=1 AND l.warehouse_id<>? AND b.stock-b.reserved>=? ORDER BY l.id',
+            [$product['id'], $product['shop_id'], $warehouse, $quantity]);
+        foreach ($locations as $location) {
+            if ($location['available'] - ($alreadyAllocated[$location['warehouse_id']] ?? 0) >= $quantity) {
+                $methods[] = '到「' . $location['name'] . '」自提';
+            }
+            if (count($methods) >= 4) {
+                break;
+            }
+        }
+        return $methods;
     }
 
     private function reserveInventory(int $item, int $product, array $allocation): void

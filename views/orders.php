@@ -82,7 +82,7 @@ foreach ($orders as $order) {
     <h2 id="order-history" tabindex="-1"><?= $filters ? '订单查询结果' : '订单记录' ?></h2>
 <?php endif; ?>
 <?php foreach ($orders as $order): ?>
-    <article class="panel order">
+    <article class="panel order" data-payment-scope>
         <div class="heading">
             <h2>订单 #<?= e($order['id']) ?> <?= badge($order['status']) ?></h2>
             <strong class="amount"><?= cash($order['total']) ?></strong>
@@ -115,17 +115,18 @@ foreach ($orders as $order) {
                 <?= $order['status'] === 'unpaid' && $confirmingPayment ? '支付确认中 · 查询原支付' : '查看收银台' ?>
             </a></p>
         <?php endif; ?>
+        <?php $paymentOrder = $order; require __DIR__ . '/payment_deadline.php'; ?>
         <?php if ($order['status'] === 'unpaid' && !$order['payment_expired']): ?>
             <div class="inline">
                 <?php if ($order['payment_provider'] !== null): ?>
                     <?php if ($order['payment_started_at'] === null): form('channel_pay'); echo field('order', $order['id']); ?>
-                        <button>发起支付</button></form>
+                        <button data-payment-before-deadline>发起支付</button></form>
                     <?php elseif ($order['payment_failed_at'] !== null): ?><span>渠道已确认支付失败</span><?php endif; ?>
                 <?php elseif (demoEnabled()): form('pay'); echo field('order', $order['id']), field('amount', $order['total']); ?>
-                    <button>模拟支付</button></form>
+                    <button data-payment-before-deadline>模拟支付</button></form>
                 <?php endif; ?>
                 <?php if (!$confirmingPayment): form('cancel'); echo field('order', $order['id']); ?>
-                    <button class="secondary">取消订单</button></form>
+                    <button class="secondary" data-payment-before-deadline>取消订单</button></form>
                 <?php endif; ?>
             </div>
         <?php endif; ?>

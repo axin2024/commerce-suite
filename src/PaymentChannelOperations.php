@@ -47,12 +47,13 @@ trait PaymentChannelOperations
     {
         $this->actor($buyer, 'buyer');
         $row = $this->one("SELECT o.id,o.status,o.total,o.payment_provider,RIGHT(o.payment_token,8) AS intent_suffix,
-            o.expires_at<=UTC_TIMESTAMP() AS expired,a.started_at,a.failure_reference,a.failed_at,
+            o.expires_at,o.expires_at<=UTC_TIMESTAMP() AS expired,a.started_at,a.failure_reference,a.failed_at,
+            " . self::ORDER_CLOSURE_COLUMNS . ",
             p.reference,p.created_at AS confirmed_at,
             (SELECT r.status FROM payment_receipts r WHERE r.order_id=o.id AND r.failure_code='late_capture'
                 ORDER BY (r.status='refund_required') DESC,r.id DESC LIMIT 1) AS late_capture
             FROM orders o LEFT JOIN buyer_payment_attempts a ON a.order_id=o.id
-            LEFT JOIN payments p ON p.order_id=o.id WHERE o.id=? AND o.buyer_id=?", [$order, $buyer]);
+            LEFT JOIN payments p ON p.order_id=o.id " . self::ORDER_CLOSURE_JOIN . ' WHERE o.id=? AND o.buyer_id=?', [$order, $buyer]);
         if (!$row) {
             return null;
         }
@@ -60,9 +61,9 @@ trait PaymentChannelOperations
             $row['status'] === 'paid' => 'paid',
             $row['late_capture'] === 'refund_required' => 'late_capture',
             $row['late_capture'] === 'refunded' => 'refunded',
-            $row['failed_at'] !== null => 'failed',
-            $row['started_at'] !== null => 'confirming',
+            $row['started_at'] !== null && $row['failed_at'] === null => 'confirming',
             $row['status'] === 'cancelled' || (bool) $row['expired'] => 'closed',
+            $row['failed_at'] !== null => 'failed',
             default => 'pending',
         };
         $row['can_lookup'] = $state === 'confirming' && $row['payment_provider'] !== null

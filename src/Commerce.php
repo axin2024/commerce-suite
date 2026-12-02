@@ -731,9 +731,20 @@ final class Commerce
             if ($batch && $pickupWarehouse !== null && $batch['warehouse_id'] !== $pickupWarehouse) {
                 throw new RuleViolation('该预售批次无法在所选门店提货，请选择其对应门店。');
             }
-            $allocation = $batch ? [$batch['warehouse_id'] => $quantity]
-                : $this->allocateWarehouses($productId, $quantity, $pickupWarehouse, $lock, $allocated[$productId] ?? []);
-            if (!$batch) {
+            if ($batch) {
+                $allocation = [$batch['warehouse_id'] => $quantity];
+            } else {
+                $alreadyAllocated = $allocated[$productId] ?? [];
+                try {
+                    $allocation = $this->allocateWarehouses($productId, $quantity, $pickupWarehouse, $lock, $alreadyAllocated);
+                } catch (RuleViolation $error) {
+                    $methods = $pickupWarehouse === null ? []
+                        : $this->pickupStockAlternatives($product, $quantity, $pickupWarehouse, $alreadyAllocated);
+                    if (!$methods) {
+                        throw $error;
+                    }
+                    throw new RuleViolation($error->getMessage() . ' 仍可选择' . implode('、', $methods) . '。');
+                }
                 foreach ($allocation as $warehouse => $units) {
                     $allocated[$productId][$warehouse] = ($allocated[$productId][$warehouse] ?? 0) + $units;
                 }
@@ -1279,6 +1290,17 @@ final class Commerce
             return true;
         });
     }
+
+    private const ORDER_CLOSURE_COLUMNS = "CASE
+        WHEN JSON_UNQUOTE(JSON_EXTRACT(closure.details,'$.expired'))='true' THEN 'expired'
+        WHEN closure.actor_id IS NOT NULL THEN 'buyer'
+        WHEN closure.id IS NOT NULL THEN 'channel' END AS close_reason,
+        closure.created_at AS closed_at,
+        GREATEST(0,TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),o.expires_at)) AS seconds_to_pay";
+
+    private const ORDER_CLOSURE_JOIN = "LEFT JOIN audit_log closure ON closure.id=(
+        SELECT entry.id FROM audit_log entry WHERE entry.action='order.cancelled' AND entry.entity_id=o.id
+        ORDER BY entry.id DESC LIMIT 1) AND o.status='cancelled'";
 
     private function closeUnpaidOrder(int $order, ?int $actor, bool $expired): void
     {

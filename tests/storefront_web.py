@@ -1,6 +1,7 @@
 """Verify storefront release and image permissions against a freshly seeded local demo."""
 
 import os
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -140,9 +141,20 @@ def mobile_checkout(merchant, pond, buyer):
     expect(order.locator(".suborder").filter(has_text="北仓选物")).to_contain_text("配送地址 上海市 混合履约移动端测试地址")
     expect(order.locator(".suborder").filter(has_text="池畔工房")).to_contain_text("池畔工房集市店")
     expect(order.locator(".suborder").filter(has_text="池畔工房")).to_contain_text("营业时间 周一至周日 10:00–20:00")
+    countdown = order.locator("[data-payment-countdown]")
+    expect(countdown).to_contain_text("付款剩余")
+    expect(countdown).not_to_have_text(countdown.inner_text(), timeout=4000)
+    expect(order.locator("time[datetime]")).to_have_attribute("datetime", re.compile(r"T\d{2}:\d{2}:\d{2}Z$"))
+
+    merchant.goto(BASE + "/?page=merchant#products")
+    merchant.reload()
+    inventory = merchant.locator("details.inventory").filter(has_text="NORTH-01")
+    inventory.locator(":scope > summary").click()
+    expect(inventory).to_contain_text(re.compile(r"主仓[\s\S]*?在库\s+\d+\s+·\s+预占\s+1\s+·\s+可售\s+\d+"))
     expect(order.get_by_role("button", name="模拟支付")).to_have_count(1)
     order.get_by_role("button", name="模拟支付").click()
     expect(order.get_by_role("heading", level=2)).to_contain_text("已付款")
+    expect(order.locator("[data-payment-countdown]")).to_have_count(0)
     expect(buyer.get_by_role("region", name="物流配送")).to_contain_text("北仓选物")
     expect(buyer.get_by_role("region", name="门店自提")).to_contain_text("池畔工房")
 

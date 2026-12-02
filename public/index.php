@@ -648,10 +648,16 @@ try {
                     $app->lookupBuyerPayment($id, $order);
                     redirect($next, $nextParams);
                 case 'cancel':
-                    if (!$app->cancel(number('order'), $id)) {
+                    $order = number('order');
+                    if (input('from_cashier') === '1') {
+                        $next = 'cashier';
+                        $nextParams = ['order' => $order];
+                    }
+                    if (!$app->cancel($order, $id) && $app->buyerCashier($id, $order)['status'] !== 'cancelled') {
                         throw new RuleViolation('订单当前不可取消。');
                     }
-                    break;
+                    $_SESSION['notice'] = '订单已关闭。原订单占用的库存、优惠券和积分已释放。';
+                    redirect($next, $nextParams);
                 case 'review':
                     $shop = number('shop');
                     if ($role === 'admin' && input('return_to_review') === '1') {

@@ -22,7 +22,7 @@ if (($checkoutLink['order'] ?? null) === $order) {
     };
     $statusPath = '/?page=cashier&amp;order=' . e($order);
     ?>
-    <section class="panel" aria-labelledby="payment-state">
+    <section class="panel" aria-labelledby="payment-state" data-payment-scope>
         <div class="heading"><h2 id="payment-state"><?= e($label) ?></h2><strong class="amount"><?= cash($cashier['total']) ?></strong></div>
         <dl class="totals">
             <dt>母单</dt><dd>#<?= e($order) ?></dd>
@@ -36,6 +36,7 @@ if (($checkoutLink['order'] ?? null) === $order) {
                 <dt>确认时间</dt><dd><?= e($cashier['failed_at']) ?> UTC</dd>
             <?php endif; ?>
         </dl>
+        <?php $paymentOrder = $cashier; require __DIR__ . '/payment_deadline.php'; ?>
         <?php if ($state === 'paid'): ?>
             <h3>各店实付</h3>
             <ul>
@@ -46,10 +47,9 @@ if (($checkoutLink['order'] ?? null) === $order) {
             </ul>
         <?php elseif ($state === 'confirming'): ?>
             <?php if ($cashier['status'] === 'unpaid' && !$cashier['expired'] && ($checkoutLink['order'] ?? null) === $order): ?>
-                <a class="button" href="<?= e($checkoutLink['url']) ?>" rel="noreferrer">前往支付渠道</a>
+                <a class="button" data-payment-before-deadline href="<?= e($checkoutLink['url']) ?>" rel="noreferrer">前往支付渠道</a>
             <?php else: ?>
-                <p><?= $cashier['status'] === 'cancelled' || $cashier['expired'] ? '订单已超过支付有效期或已取消。' : '' ?>
-                    正在确认原支付。如果已扣款，请等待渠道回执。</p>
+                <p>正在确认原支付。如果已扣款，请等待渠道回执。</p>
             <?php endif; ?>
             <div class="inline">
                 <a href="<?= $statusPath ?>">查询原支付状态</a>
@@ -57,22 +57,23 @@ if (($checkoutLink['order'] ?? null) === $order) {
                     <button class="secondary">向原支付渠道查询</button></form>
                 <?php endif; ?>
             </div>
-        <?php elseif ($state === 'failed'): ?>
+        <?php elseif ($state === 'failed' && $cashier['status'] === 'unpaid' && !$cashier['expired']): ?>
             <p>渠道已确认本次支付失败。您可以取消该订单后重新下单。</p>
-            <?php if ($cashier['status'] === 'unpaid' && !$cashier['expired']): form('cancel'); echo field('order', $order); ?>
-                <button class="secondary">取消订单</button></form>
-            <?php endif; ?>
         <?php elseif ($state === 'late_capture'): ?>
             <p>这笔付款已进入财务的原路退款队列。您可以在此查询结果。</p>
             <a href="<?= $statusPath ?>">查询原支付状态</a>
         <?php elseif ($state === 'refunded'): ?>
             <p>支付渠道已确认原路退款。</p>
-        <?php elseif ($state === 'closed'): ?>
-            <p>订单已超过支付有效期或已取消。</p>
-        <?php elseif ($cashier['payment_provider'] !== null): form('channel_pay'); echo field('order', $order); ?>
-            <button>发起支付</button></form>
-        <?php elseif (demoEnabled()): form('pay'); echo field('order', $order), field('amount', $cashier['total']), field('from_cashier', 1); ?>
-            <button>模拟支付</button></form>
+        <?php elseif ($state === 'pending'): ?>
+            <?php if ($cashier['payment_provider'] !== null): form('channel_pay'); echo field('order', $order); ?>
+                <button data-payment-before-deadline>发起支付</button></form>
+            <?php elseif (demoEnabled()): form('pay'); echo field('order', $order), field('amount', $cashier['total']), field('from_cashier', 1); ?>
+                <button data-payment-before-deadline>模拟支付</button></form>
+            <?php endif; ?>
+        <?php endif; ?>
+        <?php if (in_array($state, ['pending', 'failed'], true) && $cashier['status'] === 'unpaid' && !$cashier['expired']):
+            form('cancel'); echo field('order', $order), field('from_cashier', 1); ?>
+            <button class="secondary" data-payment-before-deadline>取消订单</button></form>
         <?php endif; ?>
     </section>
 <?php endif; ?>
