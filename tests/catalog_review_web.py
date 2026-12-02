@@ -154,6 +154,8 @@ def check_browser():
         visitor = browser.new_page(viewport={"width": 390, "height": 844})
         visitor.goto(BASE + f"/?q={sku}")
         visitor.get_by_role("link", name="V4 样例 岩灰").click()
+        visitor.wait_for_load_state("load")
+        expect(visitor.locator(".product-detail")).to_have_css("display", "grid")
         gallery = visitor.get_by_role("list", name="商品图库")
         expect(visitor.locator(".product-detail-media").get_by_role("img", name=f"{token} 封面保持")).to_be_visible()
         expect(gallery.get_by_role("img", name=f"{token} 细节已补")).to_be_visible()
