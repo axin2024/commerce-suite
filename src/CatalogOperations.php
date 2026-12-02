@@ -187,6 +187,85 @@ trait CatalogOperations
 
     public function catalog(string $search = '', ?int $category = null, string $channel = '', string $sort = '', array $filters = []): array
     {
+        [$where, $args] = $this->catalogCriteria($search, $category, $channel, $filters);
+        return $this->visibleCatalogProducts($where, $args, $sort);
+    }
+
+    /**
+     * Page matching series before loading their matching variants. A product with
+     * no series is its own group. The sort anchor includes a globally unique SKU ID.
+     */
+    public function publicCatalogPage(string $search, ?int $category, string $channel, string $sort, array $filters, string $cursor = ''): array
+    {
+        [$where, $args] = $this->catalogCriteria($search, $category, $channel, $filters);
+        ksort($filters);
+        $queryKey = substr(hash('sha256', serialize([$search, $category, $channel, $sort, $filters])), 0, 24);
+        $anchor = null;
+        if (preg_match('/^([a-f0-9]{24})\.(next|prev)\.(\d{1,18})\.(\d{1,18})$/D', $cursor, $parts) && $parts[1] === $queryKey) {
+            $anchor = ['direction' => $parts[2], 'key' => (int) $parts[3], 'id' => (int) $parts[4]];
+        }
+        $backward = ($anchor['direction'] ?? null) === 'prev';
+        $byPrice = in_array($sort, ['price-asc', 'price-desc'], true);
+        $variantOrder = $byPrice ? 'p.price, p.id DESC' : 'p.id DESC';
+        $firstDirection = ($sort === 'price-asc') !== $backward ? 'ASC' : 'DESC';
+        $idDirection = $backward ? 'ASC' : 'DESC';
+        $firstOp = $firstDirection === 'ASC' ? '>' : '<';
+        $idOp = $idDirection === 'ASC' ? '>' : '<';
+        $keyField = $byPrice ? 'price' : 'newest_id';
+        $predicate = $anchor ? " AND ($keyField $firstOp ? OR ($keyField = ? AND id $idOp ?))
+            AND EXISTS (SELECT 1 FROM matched a WHERE a.variant_rank=1 AND a.$keyField=? AND a.id=?)" : '';
+        if ($anchor) {
+            array_push($args, $anchor['key'], $anchor['key'], $anchor['id'], $anchor['key'], $anchor['id']);
+        }
+        array_unshift($where, "p.status='active'", "s.status='active'");
+        $filterSql = implode(' AND ', $where);
+        $source = $this->catalogProductSource();
+        $projection = $this->catalogProductFields();
+        $pageSize = 24;
+        $fetchSize = $pageSize + 1;
+        $rows = $this->rows("WITH matched AS (
+            SELECT p.id, p.price, p.shop_id, COALESCE(r.family_id, 0) AS series_id,
+                IF(r.family_id IS NULL, p.id, 0) AS singleton_id,
+                ROW_NUMBER() OVER (PARTITION BY p.shop_id, r.family_id, IF(r.family_id IS NULL, p.id, 0)
+                    ORDER BY (p.stock>p.reserved) DESC, $variantOrder) AS variant_rank,
+                MAX(p.id) OVER (PARTITION BY p.shop_id, r.family_id, IF(r.family_id IS NULL, p.id, 0)) AS newest_id
+            $source WHERE $filterSql
+        ), series_page AS (
+            SELECT id, shop_id, series_id, singleton_id, $keyField AS page_key FROM matched
+            WHERE variant_rank=1$predicate ORDER BY $keyField $firstDirection, id $idDirection LIMIT $fetchSize
+        )
+        SELECT $projection, sp.id AS page_id, sp.page_key, m.variant_rank
+        $source
+        JOIN matched m ON m.id=p.id
+        JOIN series_page sp ON m.shop_id=sp.shop_id AND m.series_id=sp.series_id AND m.singleton_id=sp.singleton_id
+        ORDER BY sp.page_key $firstDirection, sp.id $idDirection, m.variant_rank", $args);
+        $groups = [];
+        foreach ($rows as $row) {
+            $groups[$row['page_id']][] = $row;
+        }
+        $groups = array_values($groups);
+        $more = count($groups) > $pageSize;
+        if ($more) {
+            array_pop($groups);
+        }
+        if ($backward) {
+            $groups = array_reverse($groups);
+        }
+        if (!$groups && $anchor) {
+            return array_replace($this->publicCatalogPage($search, $category, $channel, $sort, $filters), ['reset' => true]);
+        }
+        $link = static fn(string $direction, array $group): string =>
+            $queryKey . '.' . $direction . '.' . $group[0]['page_key'] . '.' . $group[0]['page_id'];
+        return [
+            'products' => array_merge(...$groups),
+            'previous' => $groups && ($backward ? $more : $anchor !== null) ? $link('prev', $groups[0]) : '',
+            'next' => $groups && ($backward || $more) ? $link('next', $groups[count($groups) - 1]) : '',
+            'reset' => $cursor !== '' && $anchor === null,
+        ];
+    }
+
+    private function catalogCriteria(string $search, ?int $category, string $channel, array $filters): array
+    {
         $where = [];
         $args = [];
         if (isset($filters['purpose'])) {
@@ -198,7 +277,7 @@ trait CatalogOperations
                 }
             }
             if (!$matches) {
-                return [];
+                return [['1=0'], []];
             }
             $where[] = 'p.id IN (' . implode(',', array_fill(0, count($matches), '?')) . ')';
             $args = $matches;
@@ -216,10 +295,17 @@ trait CatalogOperations
         if ($channel === 'web' || $channel === 'store') {
             $where[] = $channel === 'web' ? 'r.delivery=1' : 'r.pickup=1';
         }
-        foreach (['shop' => 'p.shop_id=?', 'min' => 'p.price>=?', 'max' => 'p.price<=?', 'size' => 'r.size=?'] as $field => $predicate) {
+        foreach (['shop' => 'p.shop_id=?', 'min' => 'p.price>=?', 'max' => 'p.price<=?'] as $field => $predicate) {
             if (isset($filters[$field])) {
                 $where[] = $predicate;
                 $args[] = $filters[$field];
+            }
+        }
+        foreach (['size', 'color'] as $field) {
+            $values = array_values((array) ($filters[$field] ?? []));
+            if ($values) {
+                $where[] = 'r.' . $field . ' IN (' . implode(',', array_fill(0, count($values), '?')) . ')';
+                array_push($args, ...$values);
             }
         }
         if (!empty($filters['available'])) {
@@ -231,7 +317,7 @@ trait CatalogOperations
                 WHERE pl.id=? AND pl.shop_id=p.shop_id AND pl.enabled=1 AND ws.stock>ws.reserved)';
             $args[] = $filters['pickup_location'];
         }
-        return $this->visibleCatalogProducts($where, $args, $sort);
+        return [$where, $args];
     }
 
     public function catalogProduct(int $id): ?array
@@ -251,10 +337,10 @@ trait CatalogOperations
 
     public function catalogVariants(int $shopId, int $familyId): array
     {
-        return $this->visibleCatalogProducts(['p.shop_id=?', 'f.id=?'], [$shopId, $familyId]);
+        return $this->visibleCatalogProducts(['p.shop_id=?', 'f.id=?'], [$shopId, $familyId], limit: null);
     }
 
-    private function visibleCatalogProducts(array $where, array $args, string $sort = ''): array
+    private function visibleCatalogProducts(array $where, array $args, string $sort = '', ?int $limit = 100): array
     {
         array_unshift($where, "p.status='active'", "s.status='active'");
         $order = match ($sort) {
@@ -262,14 +348,25 @@ trait CatalogOperations
             'price-desc' => 'p.price DESC, p.id DESC',
             default => 'p.id DESC',
         };
-        return $this->rows("SELECT p.*,s.name AS shop_name,sr.title AS storefront_title,sl.slug AS storefront_slug,
+        $rows = $limit !== null ? " LIMIT $limit" : '';
+        return $this->rows('SELECT ' . $this->catalogProductFields() . $this->catalogProductSource()
+            . " WHERE " . implode(' AND ', $where) . " ORDER BY $order$rows", $args);
+    }
+
+    private function catalogProductFields(): string
+    {
+        return "p.*,s.name AS shop_name,sr.title AS storefront_title,sl.slug AS storefront_slug,
             media.id AS cover_media_id,media.alt AS cover_media_alt,r.color,r.size,r.delivery,r.pickup,r.member_price,r.category_id,c.name AS category_name,
-            f.id AS family_id, f.name AS family_name FROM products p JOIN shops s ON s.id=p.shop_id
+            f.id AS family_id, f.name AS family_name ";
+    }
+
+    private function catalogProductSource(): string
+    {
+        return " FROM products p JOIN shops s ON s.id=p.shop_id
             JOIN product_releases r ON r.id=p.release_id LEFT JOIN product_categories c ON c.id=r.category_id
             LEFT JOIN product_families f ON f.id=r.family_id
             LEFT JOIN storefront_live sl ON sl.shop_id=p.shop_id LEFT JOIN storefront_revisions sr ON sr.id=sl.revision_id
             LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
-            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
-            WHERE " . implode(' AND ', $where) . " ORDER BY $order LIMIT 100", $args);
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id";
     }
 }

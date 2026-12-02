@@ -2,9 +2,22 @@
 $newPickupCode = $_SESSION['pickup_code'] ?? null;
 $checkoutLink = $_SESSION['checkout_link'] ?? null;
 unset($_SESSION['pickup_code'], $_SESSION['checkout_link']);
-$orders = $app->rows('SELECT o.*,r.name AS promotion_name,c.restored_at AS coupon_restored_at FROM orders o
-    LEFT JOIN promotion_revisions r ON r.id=o.promotion_revision_id LEFT JOIN coupon_refund_restorations c ON c.order_id=o.id
-    WHERE o.buyer_id=? ORDER BY o.id DESC LIMIT 50', [$id]);
+$filters = [];
+foreach (['order_number', 'item', 'shop', 'status', 'from', 'through'] as $key) {
+    $value = $_GET[$key] ?? '';
+    if (is_string($value) && strlen($value) <= 150 && trim($value) !== '') {
+        $filters[$key] = trim($value);
+    }
+}
+$cursor = is_string($_GET['before'] ?? null) ? $_GET['before'] : '';
+$historyError = '';
+try {
+    $history = $app->buyerOrderHistory($id, $filters, $cursor);
+} catch (RuleViolation $error) {
+    $historyError = $error->getMessage();
+    $history = ['orders' => [], 'next' => ''];
+}
+$orders = $history['orders'];
 $refunds = $app->rows('SELECT r.*,i.name FROM refunds r JOIN order_items i ON i.id=r.item_id
     WHERE r.buyer_id=? ORDER BY r.id DESC LIMIT 50', [$id]);
 $merchantOrdersByOrder = [];
@@ -30,7 +43,22 @@ foreach ($orders as $order) {
 }
 ?>
 <div class="heading"><h1>我的订单</h1><a href="/?page=exchanges">我的换货单</a></div>
-<?php if (!$orders): ?><p class="panel">还没有订单。</p><?php endif; ?>
+<form class="panel search" method="get" action="/#order-history" role="search" aria-label="查找订单">
+    <input type="hidden" name="page" value="orders">
+    <label>订单或子订单号<input name="order_number" maxlength="20" value="<?= e($filters['order_number'] ?? '') ?>"></label>
+    <label>商品名称<input name="item" maxlength="120" value="<?= e($filters['item'] ?? '') ?>"></label>
+    <label>店铺名称<input name="shop" maxlength="100" value="<?= e($filters['shop'] ?? '') ?>"></label>
+    <label>付款状态<select name="status"><option value="">全部</option>
+        <?php foreach (['unpaid' => '待付款', 'paid' => '已付款', 'cancelled' => '已关闭'] as $state => $label): ?>
+            <option value="<?= e($state) ?>"<?= ($filters['status'] ?? '') === $state ? ' selected' : '' ?>><?= e($label) ?></option>
+        <?php endforeach; ?>
+    </select></label>
+    <label>开始日期（北京时间）<input type="date" name="from" value="<?= e($filters['from'] ?? '') ?>"></label>
+    <label>结束日期（北京时间）<input type="date" name="through" value="<?= e($filters['through'] ?? '') ?>"></label>
+    <button>查询订单</button><a href="/?page=orders">清除筛选</a>
+</form>
+<?php if ($historyError !== ''): ?><p class="flash error" role="alert"><?= e($historyError) ?></p>
+<?php elseif (!$orders): ?><p class="panel" id="order-history"><?= $filters || $cursor !== '' ? '没有符合条件的订单。' : '还没有订单。' ?></p><?php endif; ?>
 <?php if ($orders): ?>
     <div class="order-fulfillment">
         <?php foreach (['web' => '物流配送', 'store' => '门店自提'] as $channel => $label): ?>
@@ -52,7 +80,7 @@ foreach ($orders as $order) {
             </section>
         <?php endforeach; ?>
     </div>
-    <h2 id="order-history" tabindex="-1">最近订单</h2>
+    <h2 id="order-history" tabindex="-1"><?= $filters ? '订单查询结果' : '订单记录' ?></h2>
 <?php endif; ?>
 <?php foreach ($orders as $order): ?>
     <article class="panel order">
@@ -164,6 +192,13 @@ foreach ($orders as $order) {
         <?php endforeach; ?>
     </article>
 <?php endforeach; ?>
+<?php if ($cursor !== '' || $history['next'] !== ''):
+    $query = ['page' => 'orders'] + $filters; ?>
+    <nav class="category-nav" aria-label="订单分页">
+        <?php if ($cursor !== ''): ?><a href="/?<?= e(http_build_query($query)) ?>#order-history">回到第一页</a><?php endif; ?>
+        <?php if ($history['next'] !== ''): ?><a rel="next" href="/?<?= e(http_build_query($query + ['before' => $history['next']])) ?>#order-history">更早订单</a><?php endif; ?>
+    </nav>
+<?php endif; ?>
 <?php if ($refunds): ?>
     <section class="panel">
         <h2>售后记录</h2>

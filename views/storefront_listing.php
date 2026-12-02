@@ -11,5 +11,11 @@
     </a>
     <div class="product-content">
         <div class="product-price"><strong><?= cash($listing['price']) ?></strong><span>可售 <?= max(0, (int) $listing['stock'] - (int) $listing['reserved']) ?></span></div>
+        <?php if (count($variants ?? []) > 1): ?><div class="catalog-variants" role="group" aria-label="本系列其他规格">
+            <?php foreach (array_slice($variants, 1) as $variant): ?>
+                <a href="<?= e(catalogProductUrl((int) $variant['id'])) ?>"><?= e($variant['name'] !== $listing['name']
+                    ? $variant['name'] : implode(' · ', array_filter([$variant['color'], $variant['size'], $variant['sku']]))) ?></a>
+            <?php endforeach; ?>
+        </div><?php endif; ?>
     </div>
 </article>

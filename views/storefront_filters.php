@@ -12,7 +12,15 @@ $locationPicker = $app->catalogPickupLocations(isset($storefront) ? (int) $store
                 <option value="<?= e($purposeName) ?>"<?= ($filterFields['purpose'] ?? '') === $purposeName ? ' selected' : '' ?>><?= e($purposeName) ?></option>
             <?php endforeach; ?>
         </select></label><?php endif; ?>
-        <label>尺码<input name="size" maxlength="40" value="<?= e($filterFields['size'] ?? '') ?>"></label>
+        <?php foreach (['size' => '尺码', 'color' => '颜色'] as $attribute => $label):
+            $values = (array) ($filterFields[$attribute] ?? []);
+            if (count($values) < 2) {
+                $values = array_pad($values, 2, '');
+            } ?>
+            <?php foreach ($values as $index => $value): ?>
+                <label><?= e($label . ($index ? ' ' . ($index + 1) : '')) ?><input name="<?= $attribute ?>[]" maxlength="40" value="<?= e($value) ?>"></label>
+            <?php endforeach; ?>
+        <?php endforeach; ?>
         <?php if ($shopPicker): ?><label>店铺<select name="shop"><option value="">全部店铺</option>
             <?php foreach ($shopPicker as $shopOption): ?>
                 <option value="<?= e($shopOption['id']) ?>"<?= $shopOption['id'] === ($filterFields['shop'] ?? null) ? ' selected' : '' ?>><?= e($shopOption['name']) ?></option>

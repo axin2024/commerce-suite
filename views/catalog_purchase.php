@@ -7,6 +7,9 @@
         <input type="number" name="quantity" min="1" max="<?= min(99, $available) ?>"
                value="<?= min(99, $available, (int) ($cart[$p['id']] ?? 1)) ?>" aria-label="<?= e($p['name']) ?>的购买数量" required>
         <button><?= isset($cart[$p['id']]) ? '更新购物车' : '加入购物车' ?></button>
+        <?php if ($page === 'product'): ?>
+            <button class="secondary" name="direct" value="1">立即购买</button>
+        <?php endif; ?>
     </div>
     </form>
 <?php endif; ?>

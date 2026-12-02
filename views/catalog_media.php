@@ -34,9 +34,16 @@ function storefrontCatalogFilters(): array
     if (is_string($purpose) && trim($purpose) !== '' && strlen($purpose) <= 240) {
         $filters['purpose'] = trim($purpose);
     }
-    $size = $_GET['size'] ?? '';
-    if (is_string($size) && trim($size) !== '' && strlen($size) <= 100) {
-        $filters['size'] = trim($size);
+    foreach (['size', 'color'] as $attribute) {
+        $values = [];
+        foreach (array_slice((array) ($_GET[$attribute] ?? []), 0, 12) as $value) {
+            if (is_string($value) && trim($value) !== '' && strlen($value) <= 100) {
+                $values[] = trim($value);
+            }
+        }
+        if ($values) {
+            $filters[$attribute] = count($values) === 1 ? $values[0] : array_values(array_unique($values));
+        }
     }
     foreach (['shop', 'pickup_location'] as $key) {
         $value = filter_var($_GET[$key] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -55,4 +62,16 @@ function storefrontCatalogFilters(): array
         $filters['available'] = true;
     }
     return $filters;
+}
+
+function storefrontCursor(): string
+{
+    $cursor = $_GET['cursor'] ?? '';
+    return is_string($cursor) && strlen($cursor) <= 70 ? $cursor : '';
+}
+
+function storefrontUrlWithFilters(string $path, array $filters, string $anchor): string
+{
+    $query = http_build_query($filters, '', '&', PHP_QUERY_RFC3986);
+    return $path . ($query === '' ? '' : '?' . $query) . '#' . $anchor;
 }

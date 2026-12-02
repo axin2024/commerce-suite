@@ -5,9 +5,11 @@ $categoryFilter = filter_var($_GET['category'] ?? '', FILTER_VALIDATE_INT, ['opt
 $channelFilter = in_array($_GET['channel'] ?? '', ['web', 'store'], true) ? $_GET['channel'] : '';
 $sort = in_array($_GET['sort'] ?? '', ['price-asc', 'price-desc'], true) ? $_GET['sort'] : '';
 $advancedFilters = storefrontCatalogFilters();
-$products = $app->catalog($search, $categoryFilter, $channelFilter, $sort, $advancedFilters);
+$cursor = storefrontCursor();
+$catalogPage = $app->publicCatalogPage($search, $categoryFilter, $channelFilter, $sort, $advancedFilters, $cursor);
+$products = $catalogPage['products'];
 $categories = $app->categories();
-$browseHome = $search === '' && $categoryFilter === null && $channelFilter === '' && $sort === '' && !$advancedFilters;
+$browseHome = $search === '' && $categoryFilter === null && $channelFilter === '' && $sort === '' && !$advancedFilters && $cursor === '';
 $selectedVariant = filter_var($_GET['variant'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 $productGroups = [];
 foreach ($products as $product) {
@@ -20,8 +22,7 @@ foreach ($advancedFilters as $key => $value) {
     $catalogFilters[$key] = $key === 'min' || $key === 'max' ? number_format($value / 100, 2, '.', '') : $value;
 }
 $categoryUrl = static function (?int $category) use ($catalogFilters): string {
-    $query = http_build_query(array_replace($catalogFilters, ['category' => $category]), '', '&', PHP_QUERY_RFC3986);
-    return '/' . ($query === '' ? '' : '?' . $query) . '#catalog';
+    return storefrontUrlWithFilters('/', array_replace($catalogFilters, ['category' => $category]), 'catalog');
 };
 $preorders = [];
 foreach ($app->catalogPreorders(array_column($products, 'id'), $channelFilter) as $batch) {
@@ -92,7 +93,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
         <div>
             <?php if ($browseHome): ?><h2 id="catalog-title">商品目录</h2>
             <?php else: ?><h1 id="catalog-title"><?= $search !== '' ? '搜索结果' : '商品目录' ?></h1><?php endif; ?>
-            <p class="muted"><?= count($productGroups) ?> 款商品<?= count($products) !== count($productGroups) ? ' · ' . count($products) . ' 种规格' : '' ?></p>
+            <p class="muted">本页 <?= count($productGroups) ?> 款商品<?= count($products) !== count($productGroups) ? ' · ' . count($products) . ' 种规格' : '' ?></p>
         </div>
         <form class="search" method="get" action="/#catalog" role="search">
             <input aria-label="搜索商品名称、规格或 SKU" name="q" value="<?= e($search) ?>" maxlength="100" placeholder="商品名称、规格或 SKU">
@@ -119,6 +120,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
             <?php endif; ?>
         </form>
     </div>
+    <?php if ($catalogPage['reset']): ?><p role="status">商品结果已更新，已回到第一页。</p><?php endif; ?>
     <?php if (!$products): ?><div class="panel store-empty"><h2>当前没有符合条件的商品</h2><p>试试其他关键词、分类或销售渠道。</p><a href="/#catalog">查看全部商品</a></div><?php endif; ?>
     <?php if ($products): ?>
         <form id="compare-products" action="/" method="get">
@@ -157,8 +159,8 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
                         <?php foreach ($variants as $variant):
                             $current = $variant['id'] === $p['id'];
                             $caption = implode(' · ', array_filter([$variant['color'], $variant['size'], $variant['sku']]));
-                            $url = '/?' . http_build_query($catalogFilters + ['variant' => $variant['id']], '', '&', PHP_QUERY_RFC3986)
-                                . '#catalog-' . $group; ?>
+                            $url = storefrontUrlWithFilters('/', $catalogFilters + ['variant' => $variant['id'], 'cursor' => $cursor ?: null],
+                                'catalog-' . $group); ?>
                             <a href="<?= e($url) ?>"<?= $current ? ' aria-current="true"' : '' ?>><?= e($caption) ?></a>
                         <?php endforeach; ?>
                     </div>
@@ -172,4 +174,8 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
             </article>
         <?php endforeach; ?>
     </div>
+    <?php
+    $paginationUrl = static fn(string $token): string => storefrontUrlWithFilters('/', $catalogFilters + ['cursor' => $token], 'catalog');
+    require __DIR__ . '/catalog_pagination.php';
+    ?>
 </section>

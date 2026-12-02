@@ -5,8 +5,22 @@
 <?php else:
     require __DIR__ . '/storefront_brand.php';
     $url = storefrontUrl($storefront['slug']);
-    $search = is_string($_GET['q'] ?? null) ? substr($_GET['q'], 0, 150) : '';
-    $catalog = $app->catalog($search, null, '', '', ['shop' => (int) $storefront['shop_id']] + storefrontCatalogFilters()); ?>
+    $search = is_string($_GET['q'] ?? null) && strlen($_GET['q']) <= 150 ? $_GET['q'] : '';
+    $storeFilters = storefrontCatalogFilters();
+    unset($storeFilters['shop']);
+    $catalogPage = $app->publicCatalogPage($search, null, '', '', ['shop' => (int) $storefront['shop_id']] + $storeFilters, storefrontCursor());
+    $catalog = [];
+    foreach ($catalogPage['products'] as $variant) {
+        $catalog[$variant['page_id']][] = $variant;
+    }
+    $pageFilters = ['q' => $search] + $storeFilters;
+    foreach (['min', 'max'] as $priceField) {
+        if (isset($pageFilters[$priceField])) {
+            $pageFilters[$priceField] = number_format($pageFilters[$priceField] / 100, 2, '.', '');
+        }
+    }
+    $paginationUrl = static fn(string $token): string => storefrontUrlWithFilters($url, $pageFilters + ['cursor' => $token], 'store-catalog');
+    ?>
     <section class="storefront-section" id="store-catalog" aria-labelledby="store-catalog-heading">
         <h2 id="store-catalog-heading">店内全部商品</h2>
         <form method="get" action="<?= e($url) ?>#store-catalog" class="search" role="search">
@@ -14,9 +28,14 @@
             <?php require __DIR__ . '/storefront_filters.php'; ?>
             <button>搜索</button><a href="<?= e($url) ?>#store-catalog">清除筛选</a>
         </form>
+        <?php if ($catalogPage['reset']): ?><p role="status">商品结果已更新，已回到第一页。</p><?php endif; ?>
         <?php if (!$catalog): ?><p class="panel store-empty">暂无符合条件的店内商品。</p><?php endif; ?>
         <div class="product-grid">
-            <?php foreach ($catalog as $listing) { require __DIR__ . '/storefront_listing.php'; } ?>
+            <?php foreach ($catalog as $variants):
+                $listing = $variants[0];
+                require __DIR__ . '/storefront_listing.php';
+            endforeach; ?>
         </div>
+        <?php require __DIR__ . '/catalog_pagination.php'; ?>
     </section>
 <?php endif; ?>

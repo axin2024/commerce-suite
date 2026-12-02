@@ -30,6 +30,8 @@ require_once __DIR__ . '/VenueFunnel.php';
 require_once __DIR__ . '/MarketWishes.php';
 require_once __DIR__ . '/ExchangeOperations.php';
 require_once __DIR__ . '/MerchantOrderHistory.php';
+require_once __DIR__ . '/BuyerOrderHistory.php';
+require_once __DIR__ . '/DirectCheckout.php';
 require_once __DIR__ . '/FreightStrategies.php';
 require_once __DIR__ . '/FreightPolicyOperations.php';
 require_once __DIR__ . '/PaymentChannels.php';
@@ -65,6 +67,8 @@ final class Commerce
     use SettlementOperations;
     use ChannelBillOperations;
     use MerchantOrderHistory;
+    use BuyerOrderHistory;
+    use DirectCheckout;
     use FreightPolicyOperations;
     use PaymentChannelOperations;
 
@@ -740,23 +744,34 @@ final class Commerce
         return $this->placeQuote($buyer, $token, true, true);
     }
 
-    private function placeQuote(int $buyer, string $token, bool $requireCartQuote, bool $refresh): int|array
+    private function placeQuote(int $buyer, string $token, bool $requireCartQuote, bool $refresh, ?string $directDraft = null): int|array
     {
         $this->actor($buyer, 'buyer');
-        $result = $this->transaction(function () use ($buyer, $token, $requireCartQuote, $refresh): int|array|RuleViolation {
+        $result = $this->transaction(function () use ($buyer, $token, $requireCartQuote, $refresh, $directDraft): int|array|RuleViolation {
             $this->lockCart($buyer);
+            $draft = $directDraft !== null ? $this->lockDirectCheckout($buyer, $directDraft) : null;
+            if ($draft && $draft['quote_token'] !== $token) {
+                throw new RuleViolation('本次购买已有新的报价，请查看后再确认。');
+            }
             $quote = $this->one('SELECT *, expires_at <= UTC_TIMESTAMP() AS expired
                 FROM quotes WHERE token=? AND buyer_id=? FOR UPDATE', [$token, $buyer]);
             if (!$quote) {
                 throw new RuleViolation('报价不存在。');
             }
+            $snapshot = json_decode($quote['snapshot'], true, flags: JSON_THROW_ON_ERROR);
+            unset($snapshot['previous']);
+            if (($snapshot['direct_draft'] ?? null) !== $directDraft) {
+                throw new RuleViolation('报价与本次购买不符。');
+            }
             if ($quote['order_id']) {
                 return (int) $quote['order_id'];
+            }
+            if ($draft && $draft['expired']) {
+                throw new RuleViolation('本次购买已过期，请重新选购。');
             }
             if ($quote['expired'] && !$refresh) {
                 throw new RuleViolation('报价已过期，请重新报价。');
             }
-            $snapshot = json_decode($quote['snapshot'], true, flags: JSON_THROW_ON_ERROR);
             if ($snapshot['channel'] === 'store' && !isset($snapshot['pickup_locations'])) {
                 throw new RuleViolation('请选择自提门店并重新计算费用。');
             }
@@ -794,12 +809,24 @@ final class Commerce
                 $this->query('UPDATE quotes SET expires_at=UTC_TIMESTAMP() WHERE token=? AND expires_at>UTC_TIMESTAMP()', [$token]);
                 return $error;
             }
+            if ($directDraft !== null) {
+                $current['direct_draft'] = $directDraft;
+            }
             // MySQL JSON normalizes object key order.
             if ($quote['expired'] || $snapshot != $current) {
                 if ($refresh) {
                     $this->query('UPDATE quotes SET expires_at=UTC_TIMESTAMP() WHERE token=? AND expires_at>UTC_TIMESTAMP()', [$token]);
-                    $current['cart_revisions'] = $cartRevisions;
-                    return $this->recordQuote($buyer, $current) + ['previous' => $snapshot];
+                    if ($directDraft !== null) {
+                        $current['previous'] = $snapshot;
+                    } else {
+                        $current['cart_revisions'] = $cartRevisions;
+                    }
+                    $replacement = $this->recordQuote($buyer, $current);
+                    if ($directDraft !== null) {
+                        $this->query('UPDATE direct_checkout_drafts SET quote_token=?,expires_at=UTC_TIMESTAMP() + INTERVAL 30 MINUTE WHERE id=?',
+                            [$replacement['token'], $directDraft]);
+                    }
+                    return $replacement + ['previous' => $snapshot];
                 }
                 throw new RuleViolation('商品、价格、运费、积分规则或分仓结果已变化，请重新报价。');
             }

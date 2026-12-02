@@ -141,6 +141,7 @@ function redirect(string $page, array $params = []): never
 function loginAs(Commerce $app, array $user): void
 {
     $cart = $_SESSION['cart'] ?? [];
+    $direct = $_SESSION['direct_intent'] ?? null;
     $visitor = $_SESSION['venue_visitor'] ?? null;
     session_regenerate_id(true);
     $_SESSION = ['user' => (int) $user['id'], 'csrf' => bin2hex(random_bytes(32)),
@@ -151,6 +152,15 @@ function loginAs(Commerce $app, array $user): void
     }
     if ($user['role'] === 'buyer' && $cart) {
         $_SESSION['cart'] = $cart;
+    }
+    if ($user['role'] === 'buyer' && $direct && $direct['expires'] > time()) {
+        try {
+            $draft = $app->startDirectCheckout((int) $user['id'], $direct['product'], $direct['quantity']);
+            redirect('direct_checkout', ['draft' => $draft]);
+        } catch (RuleViolation $error) {
+            $_SESSION['failure'] = $error->getMessage();
+            redirect('product', ['product' => $direct['product']]);
+        }
     }
 }
 
@@ -246,6 +256,9 @@ try {
                 throw new RuleViolation('表单已失效，请刷新后重试。');
             }
             $action = input('action');
+            if ($action === 'cart' && input('direct') === '1') {
+                $action = 'direct_start';
+            }
             switch ($action) {
                 case 'procurement_intake':
                     $next = 'procurement';
@@ -456,6 +469,34 @@ try {
                     }
                     $app->setCartLine($id, $productId, $qty, $selected, $revision === '' ? null : $revision, $batch);
                     break;
+                case 'direct_start':
+                    $product = number('product');
+                    $quantity = number('quantity', 1, 99);
+                    if ($role === 'guest') {
+                        $_SESSION['direct_intent'] = ['product' => $product, 'quantity' => $quantity, 'expires' => time() + 1800];
+                        redirect('account');
+                    }
+                    $next = 'product';
+                    $nextParams = ['product' => $product];
+                    redirect('direct_checkout', ['draft' => $app->startDirectCheckout($id, $product, $quantity)]);
+                case 'direct_quote':
+                case 'direct_place':
+                    $next = 'direct_checkout';
+                    $draft = input('draft');
+                    $nextParams = ['draft' => $draft];
+                    if ($action === 'direct_quote') {
+                        $mode = input('channel');
+                        $location = $mode === 'store' && input('location') !== '' ? number('location') : null;
+                        $app->quoteDirectCheckout($id, $draft, $mode, input('destination'), $location);
+                        redirect($next, $nextParams);
+                    }
+                    $directOrder = $app->confirmDirectQuote($id, $draft, input('token'));
+                    if (is_array($directOrder)) {
+                        $_SESSION['notice'] = '请核对新的报价后重新确认。';
+                        redirect($next, $nextParams);
+                    }
+                    $_SESSION['notice'] = "订单 #$directOrder 已创建。";
+                    redirect('orders');
                 case 'quote':
                     $next = 'cart';
                     unset($_SESSION['quote']);
@@ -928,7 +969,7 @@ try {
         'exchanges' => ['buyer', 'merchant'],
         'funnel' => ['admin','merchant'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
-        'cart' => ['guest', 'buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
+        'cart' => ['guest', 'buyer'], 'direct_checkout' => ['buyer'], 'orders' => ['buyer'], 'merchant' => ['merchant'], 'platform' => ['admin', 'finance'],
         'shop_review' => ['admin'],
         'settlements' => ['admin', 'finance', 'merchant', 'payout'],
         'channel_bills' => ['finance', 'merchant'],
