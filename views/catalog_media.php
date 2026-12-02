@@ -45,6 +45,21 @@ function storefrontCatalogFilters(): array
             $filters[$attribute] = count($values) === 1 ? $values[0] : array_values(array_unique($values));
         }
     }
+    $fulfillment = array_values(array_unique(array_intersect(
+        array_filter(array_slice((array) ($_GET['fulfillment'] ?? []), 0, 2), 'is_string'), ['web', 'store'])));
+    if ($fulfillment) {
+        $filters['fulfillment'] = $fulfillment;
+    }
+    foreach (array_slice((array) ($_GET['attrs'] ?? []), 0, 16, true) as $key => $raw) {
+        if (!preg_match('/^[a-z][a-z0-9_]{0,31}$/D', (string) $key)) {
+            continue;
+        }
+        $values = array_filter(array_slice((array) $raw, 0, 24), static fn(mixed $value): bool =>
+            is_string($value) && $value !== '' && strlen($value) <= 600 && preg_match('//u', $value));
+        if ($values) {
+            $filters['attrs'][$key] = array_values(array_unique($values));
+        }
+    }
     foreach (['shop', 'pickup_location'] as $key) {
         $value = filter_var($_GET[$key] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($value) {

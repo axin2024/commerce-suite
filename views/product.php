@@ -55,6 +55,13 @@
                 <?php if ($p['size'] !== ''): ?><div><dt>规格</dt><dd><?= e($p['size']) ?></dd></div><?php endif; ?>
                 <div><dt>履约方式</dt><dd><?= e(implode(' · ', array_keys(array_filter(['快递配送' => $p['delivery'], '门店自提' => $p['pickup']])))) ?></dd></div>
             </dl>
+            <?php $attributeDetails = $app->catalogAttributeDetails((int) $p['release_id'], $p['category_id']); ?>
+            <?php if ($attributeDetails['fields']): ?>
+                <section aria-label="商品参数和尺寸">
+                    <h2>商品参数与尺寸</h2>
+                    <?php require __DIR__ . '/catalog_attribute_details.php'; ?>
+                </section>
+            <?php endif; ?>
             <?php require __DIR__ . '/catalog_purchase.php'; ?>
             <?php if ($role === 'buyer'): ?>
                 <?php form('favorite_save'); echo field('product', $p['id']); ?><button class="secondary">收藏商品</button></form>

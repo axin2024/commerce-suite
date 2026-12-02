@@ -33,7 +33,7 @@ trait CatalogOperations
     public function submitSku(
         int $merchant, int $product, string $sku, string $name, int $price, int $stock,
         int $category, string $family, string $color, string $size, bool $delivery, bool $pickup, int $baseRevision = 0,
-        ?int $memberPrice = null, ?array $media = null,
+        ?int $memberPrice = null, ?array $media = null, ?array $attributes = null,
     ): int {
         $sku = trim($sku);
         $name = trim($name);
@@ -49,20 +49,18 @@ trait CatalogOperations
         }
         try {
             return $this->transaction(function () use ($merchant, $product, $sku, $name, $price, $stock, $category,
-                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice, $media): int {
+                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice, $media, $attributes): int {
                 $shop = $this->lockMerchantCatalog($merchant);
                 if ($media !== null) {
                     $this->requireOwnedMedia($shop, $media);
                 }
-                if (!$this->one('SELECT id FROM product_categories WHERE id=?', [$category])) {
-                    throw new RuleViolation('请选择有效的商品分类。');
-                }
+                $this->lockAttributeCategory($category);
                 if ($product) {
                     $current = $this->one('SELECT sku FROM products WHERE id=? AND shop_id=? FOR UPDATE', [$product, $shop]);
                     if (!$current || $current['sku'] !== $sku) {
                         throw new RuleViolation('商品不存在或 SKU 已锁定。');
                     }
-                    $latest = $this->one('SELECT id FROM product_releases WHERE product_id=? ORDER BY id DESC LIMIT 1', [$product]);
+                    $latest = $this->one('SELECT id FROM product_releases WHERE product_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE', [$product]);
                     if ($baseRevision !== (int) ($latest['id'] ?? 0)) {
                         throw new RuleViolation('商品已有更新版本，请刷新后再提交。');
                     }
@@ -79,12 +77,13 @@ trait CatalogOperations
                     $this->query('INSERT INTO warehouse_stock (product_id,warehouse_id,stock) VALUES (?,?,?)',
                         [$product, $this->mainWarehouse($shop), $stock]);
                 }
-                $familyRow = $this->one('SELECT id FROM product_families WHERE shop_id=? AND name=?', [$shop, $family]);
+                $familyRow = $this->one('SELECT id FROM product_families WHERE shop_id=? AND name=? FOR SHARE', [$shop, $family]);
                 $familyId = $familyRow['id'] ?? $this->insert('INSERT INTO product_families (shop_id,name) VALUES (?,?)', [$shop, $family]);
                 $id = $this->insert("INSERT INTO product_releases
                     (product_id,family_id,category_id,name,price,color,size,delivery,pickup,state,submitted_by,member_price)
                     VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)",
                     [$product, $familyId, $category, $name, $price, $color, $size, (int) $delivery, (int) $pickup, $merchant, $memberPrice]);
+                $this->saveReleaseAttributes($id, (int) $familyId, $category, $baseRevision, $attributes);
                 if ($media === null && $baseRevision) {
                     $this->query('INSERT INTO product_release_media (release_id,position,media_id)
                         SELECT ?,position,media_id FROM product_release_media WHERE release_id=?', [$id, $baseRevision]);
@@ -128,6 +127,7 @@ trait CatalogOperations
                 throw new RuleViolation('此版本已处理，请刷新审核列表。');
             }
             if ($approve) {
+                $this->approveReleaseAttributes($release, $proposal);
                 $duplicate = $this->one("SELECT p.id FROM product_releases r JOIN products p ON p.release_id=r.id
                     WHERE r.family_id=? AND r.color=? AND r.size=? AND p.status='active' AND p.id<>? FOR SHARE",
                     [$proposal['family_id'], $proposal['color'], $proposal['size'], $product]);
@@ -197,7 +197,8 @@ trait CatalogOperations
      */
     public function publicCatalogPage(string $search, ?int $category, string $channel, string $sort, array $filters, string $cursor = ''): array
     {
-        [$where, $args] = $this->catalogCriteria($search, $category, $channel, $filters);
+        $attributeFields = $this->searchableCategoryFields($category);
+        [$where, $args] = $this->catalogCriteria($search, $category, $channel, $filters, $attributeFields);
         ksort($filters);
         $queryKey = substr(hash('sha256', serialize([$search, $category, $channel, $sort, $filters])), 0, 24);
         $anchor = null;
@@ -234,14 +235,18 @@ trait CatalogOperations
             SELECT id, shop_id, series_id, singleton_id, $keyField AS page_key FROM matched
             WHERE variant_rank=1$predicate ORDER BY $keyField $firstDirection, id $idDirection LIMIT $fetchSize
         )
-        SELECT $projection, sp.id AS page_id, sp.page_key, m.variant_rank
-        $source
-        JOIN matched m ON m.id=p.id
-        JOIN series_page sp ON m.shop_id=sp.shop_id AND m.series_id=sp.series_id AND m.singleton_id=sp.singleton_id
-        ORDER BY sp.page_key $firstDirection, sp.id $idDirection, m.variant_rank", $args);
+        SELECT totals.series_total, found.* FROM (SELECT COUNT(*) AS series_total FROM matched WHERE variant_rank=1) totals
+        LEFT JOIN (
+            SELECT $projection, sp.id AS page_id, sp.page_key, m.variant_rank
+            $source
+            JOIN matched m ON m.id=p.id
+            JOIN series_page sp ON m.shop_id=sp.shop_id AND m.series_id=sp.series_id AND m.singleton_id=sp.singleton_id
+        ) found ON TRUE ORDER BY found.page_key $firstDirection, found.page_id $idDirection, found.variant_rank", $args);
         $groups = [];
         foreach ($rows as $row) {
-            $groups[$row['page_id']][] = $row;
+            if ($row['page_id'] !== null) {
+                $groups[$row['page_id']][] = $row;
+            }
         }
         $groups = array_values($groups);
         $more = count($groups) > $pageSize;
@@ -258,13 +263,15 @@ trait CatalogOperations
             $queryKey . '.' . $direction . '.' . $group[0]['page_key'] . '.' . $group[0]['page_id'];
         return [
             'products' => array_merge(...$groups),
+            'total' => (int) $rows[0]['series_total'],
+            'facets' => $this->catalogFacets($search, $category, $channel, $filters, $attributeFields),
             'previous' => $groups && ($backward ? $more : $anchor !== null) ? $link('prev', $groups[0]) : '',
             'next' => $groups && ($backward || $more) ? $link('next', $groups[count($groups) - 1]) : '',
             'reset' => $cursor !== '' && $anchor === null,
         ];
     }
 
-    private function catalogCriteria(string $search, ?int $category, string $channel, array $filters): array
+    private function catalogCriteria(string $search, ?int $category, string $channel, array $filters, ?array $attributeFields = null): array
     {
         $where = [];
         $args = [];
@@ -295,6 +302,11 @@ trait CatalogOperations
         if ($channel === 'web' || $channel === 'store') {
             $where[] = $channel === 'web' ? 'r.delivery=1' : 'r.pickup=1';
         }
+        $fulfillment = array_intersect((array) ($filters['fulfillment'] ?? []), ['web', 'store']);
+        if ($fulfillment) {
+            $predicates = ['web' => 'r.delivery=1', 'store' => 'r.pickup=1'];
+            $where[] = '(' . implode(' OR ', array_map(static fn(string $key): string => $predicates[$key], $fulfillment)) . ')';
+        }
         foreach (['shop' => 'p.shop_id=?', 'min' => 'p.price>=?', 'max' => 'p.price<=?'] as $field => $predicate) {
             if (isset($filters[$field])) {
                 $where[] = $predicate;
@@ -308,6 +320,21 @@ trait CatalogOperations
                 array_push($args, ...$values);
             }
         }
+        if (!empty($filters['attrs'])) {
+            $attributeFields ??= $this->searchableCategoryFields($category);
+            foreach (array_intersect_key($filters['attrs'], $attributeFields) as $key => $selected) {
+                $field = $attributeFields[$key];
+                $values = array_filter(array_map(fn($value): ?string => $this->categoryFacetValue($field, $value),
+                    (array) $selected), static fn(?string $value): bool => $value !== null);
+                if (!$values) {
+                    return [['1=0'], []];
+                }
+                $where[] = 'EXISTS (SELECT 1 FROM catalog_release_attribute_values av WHERE av.release_id=r.id
+                    AND av.attribute_key=? AND av.value_type=? AND av.filter_value IN ('
+                    . implode(',', array_fill(0, count($values), '?')) . '))';
+                array_push($args, $key, $field['type'], ...$values);
+            }
+        }
         if (!empty($filters['available'])) {
             $where[] = 'p.stock>p.reserved';
         }
@@ -318,6 +345,69 @@ trait CatalogOperations
             $args[] = $filters['pickup_location'];
         }
         return [$where, $args];
+    }
+
+    private function catalogFacets(string $search, ?int $category, string $channel, array $filters, array $attributeFields): array
+    {
+        $facets = [];
+        $source = $this->catalogProductSource();
+        foreach (['size' => '尺码', 'color' => '颜色', 'fulfillment' => '履约方式'] as $key => $label) {
+            $others = $filters;
+            unset($others[$key]);
+            [$where, $args] = $this->catalogCriteria($search, $category, $key === 'fulfillment' ? '' : $channel, $others, $attributeFields);
+            array_push($where, "p.status='active'", "s.status='active'");
+            $series = 'p.shop_id, COALESCE(r.family_id,0), IF(r.family_id IS NULL,p.id,0)';
+            $predicate = implode(' AND ', $where);
+            if ($key === 'fulfillment') {
+                $rows = $this->rows("SELECT variants.code AS value, COUNT(DISTINCT $series) AS count
+                    $source JOIN (SELECT 'web' AS code UNION ALL SELECT 'store') variants
+                    ON (variants.code='web' AND r.delivery=1) OR (variants.code='store' AND r.pickup=1)
+                    WHERE $predicate GROUP BY variants.code", $args);
+                $counts = array_column($rows, 'count', 'value');
+                $rows = [['value' => 'web', 'count' => $counts['web'] ?? 0, 'label' => '配送'],
+                    ['value' => 'store', 'count' => $counts['store'] ?? 0, 'label' => '门店自提']];
+            } else {
+                $rows = $this->rows("SELECT r.$key AS value,COUNT(DISTINCT $series) AS count $source
+                    WHERE $predicate AND r.$key<>'' GROUP BY r.$key ORDER BY count DESC, value LIMIT 24", $args);
+            }
+            $facets[$key] = ['label' => $label, 'options' => $rows];
+        }
+        foreach ($attributeFields as $key => $field) {
+            $others = $filters;
+            unset($others['attrs'][$key]);
+            [$where, $args] = $this->catalogCriteria($search, $category, $channel, $others, $attributeFields);
+            array_push($where, "p.status='active'", "s.status='active'", 'av.attribute_key=?', 'av.value_type=?');
+            array_push($args, $key, $field['type']);
+            if ($field['type'] === 'enum') {
+                $where[] = 'av.filter_value IN (' . implode(',', array_fill(0, count($field['options']), '?')) . ')';
+                array_push($args, ...$field['options']);
+            } elseif ($field['type'] === 'length') {
+                $factor = self::LENGTH_UNITS[$field['unit']];
+                array_push($where, 'MOD(CAST(av.filter_value AS UNSIGNED), ?)=0', 'CAST(av.filter_value AS UNSIGNED)<?');
+                array_push($args, intdiv($factor, 10_000), $factor * 1_000_000);
+            }
+            $predicate = implode(' AND ', $where);
+            $rows = $this->rows("SELECT av.filter_value AS value,
+                    COUNT(DISTINCT p.shop_id,COALESCE(r.family_id,0),IF(r.family_id IS NULL,p.id,0)) AS count
+                $source JOIN catalog_release_attribute_values av ON av.release_id=r.id
+                WHERE $predicate GROUP BY av.filter_value ORDER BY count DESC, value LIMIT 24", $args);
+            if ($field['type'] === 'length') {
+                foreach ($rows as &$row) {
+                    $row['label'] = self::displayLength((int) $row['value'], $field['unit']) . ' ' . $field['unit'];
+                }
+                unset($row);
+            }
+            $selectionLabels = [];
+            foreach ((array) ($filters['attrs'][$key] ?? []) as $selected) {
+                $valid = $this->categoryFacetValue($field, $selected);
+                if ($valid !== null && $field['type'] === 'length') {
+                    $selectionLabels[$valid] = self::displayLength((int) $valid, $field['unit']) . ' ' . $field['unit'];
+                }
+            }
+            $facets['attrs'][$key] = ['label' => $field['label'], 'type' => $field['type'], 'unit' => $field['unit'],
+                'selection_labels' => $selectionLabels, 'options' => $rows];
+        }
+        return $facets;
     }
 
     public function catalogProduct(int $id): ?array

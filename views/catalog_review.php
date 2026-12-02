@@ -27,6 +27,8 @@ $pending = $app->rows("SELECT r.*,p.sku,p.release_id,s.name AS shop_name,c.name 
                 <p class="muted">待审版本 #<?= e($proposal['id']) ?>
                     <?php if ($proposal['release_id']): ?> · 在售记录版本 #<?= e($proposal['release_id']) ?><?php endif; ?>
                 </p>
+                <?php $attributeDetails = $app->catalogAttributeDetails((int) $proposal['id'], (int) $proposal['category_id']);
+                    require __DIR__ . '/catalog_attribute_details.php'; ?>
                 <?php foreach ($app->releaseMedia((int) $proposal['id']) as $asset): ?>
                     <img class="storefront-review-thumbnail" src="<?= e(storefrontMediaUrl((int) $asset['id'], true)) ?>" alt="<?= e($asset['alt']) ?>" width="90" height="70" loading="lazy">
                 <?php endforeach; ?>

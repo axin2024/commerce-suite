@@ -35,6 +35,7 @@ $pages = [];
 $series = [];
 do {
     $page = $read($cursor);
+    $check($page['total'] === 120, 'Every page reports the full matching series count');
     $check(count($page['products']) === 72, 'A page should load every matching variant of its 24 series');
     $ids = array_column(array_filter($page['products'], static fn(array $p): bool => (int) $p['variant_rank'] === 1), 'family_id');
     $pages[] = $ids;
@@ -47,7 +48,7 @@ $check($pages[3] === array_column(array_filter($previous['products'], static fn(
     'Previous page should contain the same series in the same order');
 
 $wrong = $read(filters: ['color' => '白', 'size' => 'L']);
-$check($wrong['products'] === [], 'Mixed specs from different SKUs must not satisfy a filter');
+$check($wrong['products'] === [] && $wrong['total'] === 0, 'Mixed specs from different SKUs must not satisfy a filter');
 $either = $read(filters: ['color' => '白', 'size' => ['S', 'M']]);
 $check(count($either['products']) === 48 && array_unique(array_column($either['products'], 'color')) === ['白'],
     'Sizes union within one dimension, then intersect with color');

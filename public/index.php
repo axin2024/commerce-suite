@@ -151,9 +151,9 @@ function procurementFormQuantities(): array
     return $items;
 }
 
-function redirect(string $page, array $params = []): never
+function redirect(string $page, array $params = [], string $fragment = ''): never
 {
-    header('Location: /?' . http_build_query(['page' => $page] + $params), true, 303);
+    header('Location: /?' . http_build_query(['page' => $page] + $params) . ($fragment === '' ? '' : '#' . rawurlencode($fragment)), true, 303);
     exit;
 }
 
@@ -274,6 +274,7 @@ try {
             default => 'account',
         };
         $nextParams = [];
+        $nextFragment = '';
         try {
             if (!hash_equals($_SESSION['csrf'], input('csrf'))) {
                 throw new RuleViolation('表单已失效，请刷新后重试。');
@@ -803,11 +804,18 @@ try {
                     $app->reviewStorefront($id, number('revision'), $decision === 'approve', input('reason'));
                     break;
                 case 'sku_submit':
-                    $app->submitSku($id, number('product', 0), input('sku'), input('name'), cents(),
-                        number('stock', 0, 1_000_000_000), number('category'), input('family'), input('color'), input('size'),
+                    $categoryId = number('category');
+                    $skuProduct = number('product', 0);
+                    $attributeSets = $_POST['attributes'] ?? [];
+                    if (!is_array($attributeSets) || (isset($attributeSets[$categoryId]) && !is_array($attributeSets[$categoryId]))) {
+                        throw new RuleViolation('提交的商品属性格式无效。');
+                    }
+                    $attributeInput = $attributeSets[$categoryId] ?? ['template' => 0];
+                    $app->submitSku($id, $skuProduct, input('sku'), input('name'), cents(),
+                        number('stock', 0, 1_000_000_000), $categoryId, input('family'), input('color'), input('size'),
                         input('delivery') === '1', input('pickup') === '1', number('revision', 0),
                         input('member_price') === '' ? null : cents('member_price'),
-                        isset($_POST['gallery']) ? storefrontIds($_POST['gallery'], 6) : null);
+                        isset($_POST['gallery']) ? storefrontIds($_POST['gallery'], 6) : null, $attributeInput);
                     break;
                 case 'sku_stock':
                     $app->adjustStock($id, number('product'), number('stock', 0, 1_000_000_000), number('version', 0),
@@ -844,6 +852,22 @@ try {
                 case 'catalog_category':
                     $app->createCategory($id, input('name'));
                     break;
+                case 'catalog_template_preview':
+                case 'catalog_template_publish':
+                    $categoryId = number('category');
+                    $nextParams = ['template_category' => $categoryId];
+                    $nextFragment = 'category-templates';
+                    if ($action === 'catalog_template_preview') {
+                        $fields = $_POST['fields'] ?? [];
+                        if (!is_array($fields)) {
+                            throw new RuleViolation('类目属性格式无效。');
+                        }
+                        $nextParams['template_draft'] = $app->saveCategoryTemplateDraft($id, $categoryId, number('base', 0), $fields);
+                        redirect('platform', $nextParams, $nextFragment);
+                    }
+                    $version = $app->publishCategoryTemplate($id, $categoryId, number('draft'));
+                    $_SESSION['notice'] = "类目模板 v$version 已发布。";
+                    redirect('platform', $nextParams, $nextFragment);
                 case 'catalog_channel_create':
                     $next = 'sales_channels';
                     $credential = $app->createCatalogChannel($id, trim(input('code')), input('label'));
@@ -1037,13 +1061,27 @@ try {
             $_SESSION['notice'] = '操作已保存。';
         } catch (RuleViolation $error) {
             $_SESSION['failure'] = $error->getMessage();
+            if ($error instanceof CatalogAttributeViolation && isset($skuProduct, $attributeInput)) {
+                $nextFragment = 'products';
+                $retryForm = array_intersect_key($_POST, array_flip(['sku', 'name', 'family', 'stock', 'color', 'size',
+                    'price', 'member_price', 'delivery', 'pickup']));
+                $retryForm = array_filter($retryForm, 'is_string');
+                $retryForm['gallery'] = array_filter(array_slice((array) ($_POST['gallery'] ?? []), 0, 6), 'is_string');
+                $retryAttributes = [];
+                foreach (['defaults', 'overrides', 'clear_defaults', 'clear_overrides'] as $part) {
+                    $retryAttributes[$part] = array_filter(array_slice((array) ($attributeInput[$part] ?? []), 0, 16, true),
+                        static fn(mixed $value): bool => is_string($value) && strlen($value) <= 1_200);
+                }
+                $_SESSION['catalog_attribute_retry'] = ['product' => $skuProduct, 'category' => $categoryId,
+                    'field' => $error->field, 'input' => $retryAttributes, 'form' => $retryForm];
+            }
             if (isset($checkoutOptions)) {
                 $_SESSION['checkout_retry'] = ['page' => $next, 'field' => $error instanceof DeliveryAddressViolation ? $error->field : null,
                     'input' => array_filter($delivery ?? [], static fn(mixed $value): bool => !is_string($value) || strlen($value) <= 300),
                     'options' => $checkoutOptions];
             }
         }
-        redirect($next, $nextParams);
+        redirect($next, $nextParams, $nextFragment);
     }
 
     if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'HEAD') {

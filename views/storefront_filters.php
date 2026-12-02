@@ -5,6 +5,7 @@ $locationPicker = $app->catalogPickupLocations(isset($storefront) ? (int) $store
 ?>
 <details class="storefront-filters"<?= $filterFields ? ' open' : '' ?>>
     <summary>更多筛选</summary>
+    <?php require __DIR__ . '/catalog_facet_options.php'; ?>
     <div class="inputs">
         <?php $purposeVenue = $app->currentVenue(); if ($purposeVenue): ?>
         <label>选购用途<select name="purpose"><option value="">全部用途</option>

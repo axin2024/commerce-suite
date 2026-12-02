@@ -164,11 +164,13 @@ foreach ($orders as $order) {
                         <?php endif; ?>
                     <?php endif; ?>
                 <?php endif; ?>
-                <?php foreach ($app->rows('SELECT i.*,r.color,r.size,b.code AS preorder_code,b.expected_on,b.received_at,op.state AS preorder_allocation,
+                <?php foreach ($app->rows('SELECT i.*,r.color,r.size,attributes.release_id AS attribute_release,
+                    b.code AS preorder_code,b.expected_on,b.received_at,op.state AS preorder_allocation,
                     (SELECT COALESCE(SUM(' . Commerce::OPEN_RETURN_QUANTITY . '),0) FROM refunds r WHERE r.item_id=i.id) AS pending_qty
                     ,(SELECT COUNT(*) FROM sale_exchanges x WHERE x.item_id=i.id AND x.state NOT IN (\'cancelled\',\'rejected\')) AS exchange_qty
                     ,v.title AS venue_title,a.saving AS venue_saving,o.venue_id
                     FROM order_items i LEFT JOIN product_releases r ON r.id=i.product_release_id
+                    LEFT JOIN catalog_release_attributes attributes ON attributes.release_id=r.id
                     LEFT JOIN venue_order_allocations a ON a.item_id=i.id LEFT JOIN venue_offers o ON o.id=a.offer_id
                     LEFT JOIN market_venues v ON v.id=o.venue_id
                     LEFT JOIN order_preorders op ON op.order_item_id=i.id LEFT JOIN preorder_batches b ON b.id=op.batch_id
@@ -177,6 +179,14 @@ foreach ($orders as $order) {
                     <div class="record">
                         <div><?= e($item['name']) ?> × <?= e($item['quantity']) ?>
                             <div class="muted"><?= e($item['sku']) ?> <?= e(trim((string) $item['color'] . ' ' . (string) $item['size'])) ?></div>
+                            <?php if ($item['attribute_release']): ?>
+                                <?php $attributeDetails = $app->catalogAttributeDetails((int) $item['attribute_release'], historical: true); ?>
+                                <?php if ($attributeDetails['fields']): ?>
+                                    <details><summary>下单时的商品参数</summary>
+                                        <?php require __DIR__ . '/catalog_attribute_details.php'; ?>
+                                    </details>
+                                <?php endif; ?>
+                            <?php endif; ?>
                             <?php if ($item['preorder_code']): ?>
                                 <div class="muted">预售 <?= e($item['preorder_code']) ?> ·
                                     <?= $item['received_at'] ? '已到货' : '预计 ' . e($item['expected_on']) . ' 到货' ?></div>

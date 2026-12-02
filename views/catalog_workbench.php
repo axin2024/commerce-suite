@@ -1,5 +1,9 @@
 <?php
 $categories = $app->categories();
+$categoryNames = array_column($categories, 'name', 'id');
+$attributeTemplates = $app->activeCategoryTemplates();
+$attributeRetry = $_SESSION['catalog_attribute_retry'] ?? [];
+unset($_SESSION['catalog_attribute_retry']);
 $products = $app->merchantCatalog((int) $user['id']);
 $warehouses = $app->merchantWarehouses((int) $user['id']);
 $balances = [];
@@ -12,9 +16,11 @@ foreach ($app->merchantPreorders((int) $user['id']) as $batch) {
 }
 $releaseStates = ['legacy' => '旧版导入', 'pending' => '待审核', 'approved' => '通过', 'rejected' => '拒绝', 'withdrawn' => '已撤回'];
 $galleryAssets = $app->merchantStorefrontMedia((int) $user['id']);
-$skuForm = static function (?array $product) use ($app, $categories, $galleryAssets): void {
+$skuForm = static function (?array $product) use ($app, $categories, $galleryAssets, $categoryNames, $attributeTemplates, $attributeRetry): void {
+    $retry = ($attributeRetry['product'] ?? null) === ($product['id'] ?? 0) ? $attributeRetry : [];
+    $values = $retry['form'] ?? [];
     $current = $product['proposed_price'] ?? $product['price'] ?? null;
-    $selectedCategory = $product['category_id'] ?? null;
+    $selectedCategory = $retry['category'] ?? $product['category_id'] ?? null;
     form('sku_submit');
     echo field('product', $product['id'] ?? 0), field('revision', $product['latest_id'] ?? 0);
     if ($product) {
@@ -23,35 +29,42 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
     ?>
     <div class="inputs">
         <?php if (!$product): ?>
-            <label>SKU<input name="sku" required maxlength="64" pattern="[A-Za-z0-9_\-]+"></label>
-            <label>主仓初始在库<input type="number" name="stock" value="0" min="0" max="1000000000" required></label>
+            <label>SKU<input name="sku" value="<?= e($values['sku'] ?? '') ?>" required maxlength="64" pattern="[A-Za-z0-9_\-]+"></label>
+            <label>主仓初始在库<input type="number" name="stock" value="<?= e($values['stock'] ?? '0') ?>" min="0" max="1000000000" required></label>
         <?php endif; ?>
-        <label>名称<input name="name" value="<?= e($product['proposed_name'] ?? $product['name'] ?? '') ?>" required maxlength="160"></label>
-        <label>系列<input name="family" value="<?= e($product['family_name'] ?? '') ?>" required maxlength="160"></label>
-        <label>分类<select name="category" required>
+        <label>名称<input name="name" value="<?= e($values['name'] ?? $product['proposed_name'] ?? $product['name'] ?? '') ?>" required maxlength="160"></label>
+        <label>系列<input name="family" value="<?= e($values['family'] ?? $product['family_name'] ?? '') ?>" required maxlength="160"></label>
+        <label>分类<select name="category" data-catalog-category required>
             <option value="">请选择</option>
             <?php foreach ($categories as $category): ?>
                 <option value="<?= e($category['id']) ?>"<?= $selectedCategory === $category['id'] ? ' selected' : '' ?>><?= e($category['name']) ?></option>
             <?php endforeach; ?>
         </select></label>
-        <label>颜色<input name="color" value="<?= e($product['color'] ?? '') ?>" maxlength="40"></label>
-        <label>尺码或规格<input name="size" value="<?= e($product['size'] ?? '') ?>" maxlength="40"></label>
-        <label>售价（元）<input name="price" value="<?= e($current === null ? '' : number_format($current / 100, 2, '.', '')) ?>" inputmode="decimal" required></label>
-        <label>会员价（选填）<input name="member_price" value="<?= e(isset($product['member_price']) ? number_format($product['member_price'] / 100, 2, '.', '') : '') ?>" inputmode="decimal"></label>
+        <label>颜色<input name="color" value="<?= e($values['color'] ?? $product['color'] ?? '') ?>" maxlength="40"></label>
+        <label>尺码或规格<input name="size" value="<?= e($values['size'] ?? $product['size'] ?? '') ?>" maxlength="40"></label>
+        <label>售价（元）<input name="price" value="<?= e($values['price'] ?? ($current === null ? '' : number_format($current / 100, 2, '.', ''))) ?>" inputmode="decimal" required></label>
+        <label>会员价（选填）<input name="member_price" value="<?= e($values['member_price'] ?? (isset($product['member_price']) ? number_format($product['member_price'] / 100, 2, '.', '') : '')) ?>" inputmode="decimal"></label>
     </div>
     <div class="inline">
-        <label class="inline"><input type="checkbox" name="delivery" value="1"<?= ($product['delivery'] ?? 1) ? ' checked' : '' ?>>配送</label>
-        <label class="inline"><input type="checkbox" name="pickup" value="1"<?= ($product['pickup'] ?? 1) ? ' checked' : '' ?>>门店自提</label>
+        <label class="inline"><input type="checkbox" name="delivery" value="1"<?= ($retry ? !empty($values['delivery']) : ($product['delivery'] ?? 1)) ? ' checked' : '' ?>>配送</label>
+        <label class="inline"><input type="checkbox" name="pickup" value="1"<?= ($retry ? !empty($values['pickup']) : ($product['pickup'] ?? 1)) ? ' checked' : '' ?>>门店自提</label>
+    </div>
+    <div data-catalog-attribute-editor>
+        <?php if (isset($attributeTemplates[$selectedCategory])):
+            $fieldTemplate = $attributeTemplates[$selectedCategory];
+            require __DIR__ . '/catalog_attribute_fields.php';
+        endif; ?>
     </div>
     <?php if ($galleryAssets):
-        $selectedMedia = !empty($product['latest_id']) ? array_column($app->releaseMedia((int) $product['latest_id']), 'id') : []; ?>
+        $selectedMedia = $retry ? ($values['gallery'] ?? [])
+            : (!empty($product['latest_id']) ? array_column($app->releaseMedia((int) $product['latest_id']), 'id') : []); ?>
         <details<?= $selectedMedia ? ' open' : '' ?>><summary>规格图片</summary>
             <p class="muted">顺序从左到右，第一张是商品封面。可在<a href="/?page=storefront_manage#storefront-media">店铺素材</a>上传更多图片。</p>
             <div class="inputs">
                 <?php for ($position = 0; $position < 6; $position++): ?>
                     <label>图片 <?= $position + 1 ?><select name="gallery[]"><option value="">空</option>
                         <?php foreach ($galleryAssets as $option): ?>
-                            <option value="<?= e($option['id']) ?>"<?= $option['id'] === ($selectedMedia[$position] ?? null) ? ' selected' : '' ?>><?= e($option['alt']) ?> · #<?= e($option['id']) ?></option>
+                            <option value="<?= e($option['id']) ?>"<?= (string) $option['id'] === (string) ($selectedMedia[$position] ?? '') ? ' selected' : '' ?>><?= e($option['alt']) ?> · #<?= e($option['id']) ?></option>
                         <?php endforeach; ?>
                     </select></label>
                 <?php endfor; ?>
@@ -82,11 +95,11 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
         </div>
         <button class="secondary">新增仓库</button></form>
     </details>
-    <details><summary>新增商品</summary>
+    <details<?= ($attributeRetry['product'] ?? null) === 0 ? ' open' : '' ?>><summary>新增商品</summary>
         <?php if ($categories): $skuForm(null); else: ?><p class="muted">请先由平台添加商品分类。</p><?php endif; ?>
     </details>
     <?php foreach ($products as $product): ?>
-        <details class="inventory">
+        <details class="inventory"<?= ($attributeRetry['product'] ?? null) === $product['id'] ? ' open' : '' ?>>
             <summary><?= e($product['name']) ?> · <?= e($product['sku']) ?> · <?= cash($product['price']) ?> · <?= e([
                 'active' => '在售', 'draft' => '待发布', 'archived' => '已下架',
             ][$product['status']]) ?>
@@ -121,3 +134,13 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
         </details>
     <?php endforeach; ?>
 </section>
+<?php if ($attributeTemplates):
+    $product = null;
+    $retry = [];
+    foreach ($attributeTemplates as $fieldTemplate): ?>
+        <template id="catalog-category-fields-<?= e($fieldTemplate['category_id']) ?>">
+            <?php require __DIR__ . '/catalog_attribute_fields.php'; ?>
+        </template>
+    <?php endforeach; ?>
+    <script src="/catalog-attributes.js" defer></script>
+<?php endif; ?>

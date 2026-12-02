@@ -194,6 +194,7 @@ $attentionCount = $role === 'finance' ? $app->rows("SELECT COUNT(*) AS total FRO
 <?php endif; ?>
 <?php if ($role === 'admin'): ?>
     <?php require __DIR__ . '/storefront_review.php'; ?>
+    <?php require __DIR__ . '/catalog_templates.php'; ?>
     <?php require __DIR__ . '/catalog_review.php'; ?>
     <?php require __DIR__ . '/promotion_admin.php'; ?>
     <section class="panel" id="audit">

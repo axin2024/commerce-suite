@@ -77,6 +77,8 @@ main { min-height: 70vh; padding-block: 1.5rem 2.5rem; }
 .preorder-terms dd { margin: 0; overflow-wrap: anywhere; }
 .record > *, .suborder > * { max-width: 100%; }
 .record p { margin: .15rem 0 0; }
+[data-catalog-attributes] { min-inline-size: 0; margin: .75rem 0; border: 1px solid var(--line); }
+[data-catalog-attributes] [aria-invalid="true"] { border-color: #a33623; }
 .return-timeline { margin: .5rem 0; padding-inline-start: 1.35rem; }
 .return-timeline li { margin-block: .2rem; }
 .approval-budget {

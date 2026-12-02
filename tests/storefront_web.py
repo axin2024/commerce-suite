@@ -135,7 +135,7 @@ def mobile_checkout(merchant, pond, buyer):
     expect(buyer.locator("dd.checkout-total")).to_have_text("¥190.00")
     buyer.get_by_role("button", name="确认订单", exact=True).click()
 
-    order = buyer.locator("article.order")
+    order = buyer.locator("article.order").filter(has_text="混合履约移动端测试地址")
     expect(order.locator(".amount")).to_have_text("¥190.00")
     expect(order.locator(".suborder")).to_have_count(2)
     expect(order.locator(".suborder").filter(has_text="北仓选物")).to_contain_text("配送地址 上海市 混合履约移动端测试地址")

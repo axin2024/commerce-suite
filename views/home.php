@@ -5,6 +5,11 @@ $categoryFilter = filter_var($_GET['category'] ?? '', FILTER_VALIDATE_INT, ['opt
 $channelFilter = in_array($_GET['channel'] ?? '', ['web', 'store'], true) ? $_GET['channel'] : '';
 $sort = in_array($_GET['sort'] ?? '', ['price-asc', 'price-desc'], true) ? $_GET['sort'] : '';
 $advancedFilters = storefrontCatalogFilters();
+if ($categoryFilter && is_array($_GET['attribute_input'] ?? null)) {
+    foreach ($app->catalogAttributeFilterInput($categoryFilter, $_GET['attribute_input']) as $key => $value) {
+        $advancedFilters['attrs'][$key] = array_values(array_unique([...($advancedFilters['attrs'][$key] ?? []), $value]));
+    }
+}
 $cursor = storefrontCursor();
 $catalogPage = $app->publicCatalogPage($search, $categoryFilter, $channelFilter, $sort, $advancedFilters, $cursor);
 $products = $catalogPage['products'];
@@ -22,8 +27,11 @@ foreach ($advancedFilters as $key => $value) {
     $catalogFilters[$key] = $key === 'min' || $key === 'max' ? number_format($value / 100, 2, '.', '') : $value;
 }
 $categoryUrl = static function (?int $category) use ($catalogFilters): string {
-    return storefrontUrlWithFilters('/', array_replace($catalogFilters, ['category' => $category]), 'catalog');
+    return storefrontUrlWithFilters('/', array_replace($catalogFilters, ['category' => $category, 'attrs' => null]), 'catalog');
 };
+$filterPath = '/';
+$filterAnchor = 'catalog';
+$pageFilters = $catalogFilters;
 $preorders = [];
 foreach ($app->catalogPreorders(array_column($products, 'id'), $channelFilter) as $batch) {
     $preorders[$batch['product_id']][] = $batch;
@@ -93,7 +101,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
         <div>
             <?php if ($browseHome): ?><h2 id="catalog-title">商品目录</h2>
             <?php else: ?><h1 id="catalog-title"><?= $search !== '' ? '搜索结果' : '商品目录' ?></h1><?php endif; ?>
-            <p class="muted">本页 <?= count($productGroups) ?> 款商品<?= count($products) !== count($productGroups) ? ' · ' . count($products) . ' 种规格' : '' ?></p>
+            <p class="muted">共 <?= e($catalogPage['total']) ?> 款商品 · 本页 <?= count($productGroups) ?> 款商品<?= count($products) !== count($productGroups) ? ' · ' . count($products) . ' 种规格' : '' ?></p>
         </div>
         <form class="search" method="get" action="/#catalog" role="search">
             <input aria-label="搜索商品名称、规格或 SKU" name="q" value="<?= e($search) ?>" maxlength="100" placeholder="商品名称、规格或 SKU">
@@ -120,6 +128,7 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
             <?php endif; ?>
         </form>
     </div>
+    <?php require __DIR__ . '/catalog_active_filters.php'; ?>
     <?php if ($catalogPage['reset']): ?><p role="status">商品结果已更新，已回到第一页。</p><?php endif; ?>
     <?php if (!$products): ?><div class="panel store-empty"><h2>当前没有符合条件的商品</h2><p>试试其他关键词、分类或销售渠道。</p><a href="/#catalog">查看全部商品</a></div><?php endif; ?>
     <?php if ($products): ?>

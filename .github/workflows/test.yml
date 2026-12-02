@@ -28,6 +28,8 @@ jobs:
       APP_DEMO: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -65,25 +67,22 @@ jobs:
           php bin/commerce.php migrate
           php bin/commerce.php seed
           python3 tests/web_smoke.py
-      - name: Check public catalog, buyer checkout, favorites upgrade and allocated refunds
+      - name: Check public catalog, category attributes, buyer checkout, favorites upgrade and allocated refunds
         env:
           COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4
         run: |
           php -r 'require "src/bootstrap.php"; database()->exec("CREATE DATABASE commerce_market_v6_test CHARACTER SET utf8mb4");'
           export COMMERCE_DSN="${COMMERCE_DSN/commerce_suite_test/commerce_market_v6_test}"
-          legacy_database=$(mktemp -d)
-          mkdir "$legacy_database/migrations"
-          cp database/schema.sql "$legacy_database/"
-          for migration in database/migrations/*.php; do
-            if [[ $(basename "$migration") < 0044 ]]; then cp "$migration" "$legacy_database/migrations/"; fi
-          done
-          php -r 'require "src/bootstrap.php"; (new Migrator(database()))->run($argv[1]);' "$legacy_database"
-          php bin/commerce.php seed
-          php tests/buyer_favorites.php legacy
+          legacy_app=$(mktemp -d)
+          git archive a84437d8e3376301a586e67e299b4df25bd5524d | tar -x -C "$legacy_app"
+          php "$legacy_app/bin/commerce.php" migrate
+          php "$legacy_app/bin/commerce.php" seed
+          php tests/buyer_favorites.php legacy "$legacy_app/src/bootstrap.php"
           php bin/commerce.php migrate
           php bin/commerce.php migrate
           php tests/buyer_favorites.php
           php tests/public_catalog.php
+          php tests/catalog_attributes.php
           php -S 127.0.0.1:8080 -t public > /tmp/commerce-market-v6.log 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
@@ -92,6 +91,7 @@ jobs:
             sleep 1
           done
           python3 tests/public_catalog_web.py
+          python3 tests/catalog_attributes_web.py
           python3 tests/direct_checkout_web.py
           python3 tests/buyer_favorites_web.py
           php tests/buyer_order_history.php

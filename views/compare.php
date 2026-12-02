@@ -46,6 +46,12 @@ if (!is_array($requested) || count($requested) > 3) {
             <button class="secondary">更新规格</button>
         </form>
         <?php endif; ?>
+        <?php
+            $attributeDetails = $app->catalogAttributeDetails((int) $item['release_id'], $item['category_id']);
+            $attributeDetails['fields'] = array_filter($attributeDetails['fields'], static fn(array $field): bool => $field['compare']);
+            $attributeDetails['pending'] = array_intersect_key($attributeDetails['pending'], $attributeDetails['fields']);
+            require __DIR__ . '/catalog_attribute_details.php';
+        ?>
         <h3>有货自提门店</h3>
         <?php if ($locations): ?><ul><?php foreach ($locations as $loc): ?><li><?= e($loc['name']) ?> · <?= e($loc['address']) ?></li><?php endforeach; ?></ul>
         <?php else: ?><p>暂无可自提门店</p><?php endif; ?>
