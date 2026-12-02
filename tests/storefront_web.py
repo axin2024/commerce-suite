@@ -64,6 +64,17 @@ def approve_sku(page, sku):
 
 
 def mobile_checkout(merchant, pond, buyer):
+    def main_warehouse_balance():
+        merchant.goto(BASE + PRODUCTS)
+        merchant.reload()
+        inventory = merchant.locator("details.inventory").filter(has_text="NORTH-01")
+        if inventory.get_attribute("open") is None:
+            inventory.locator(":scope > summary").click()
+        warehouse = inventory.locator("label").filter(has_text=re.compile(r"^\s*主仓\s*·"))
+        balance = re.search(r"在库\s+(\d+)\s+·\s+预占\s+(\d+)\s+·\s+可售\s+(\d+)", warehouse.inner_text())
+        assert balance, "Main warehouse displays on-hand, reserved and available units"
+        return tuple(map(int, balance.groups()))
+
     merchant.goto(BASE + "/?page=merchant#freight")
     merchant.get_by_label("基础运费（元）").fill("10.00")
     merchant.get_by_role("button", name="发布运费规则").click()
@@ -133,6 +144,7 @@ def mobile_checkout(merchant, pond, buyer):
     buyer.get_by_label("池畔工房自提门店").select_option(location)
     buyer.get_by_role("button", name="计算费用").click()
     expect(buyer.locator("dd.checkout-total")).to_have_text("¥190.00")
+    on_hand, reserved, available = main_warehouse_balance()
     buyer.get_by_role("button", name="确认订单", exact=True).click()
 
     order = buyer.locator("article.order").filter(has_text="混合履约移动端测试地址")
@@ -146,11 +158,7 @@ def mobile_checkout(merchant, pond, buyer):
     expect(countdown).not_to_have_text(countdown.inner_text(), timeout=4000)
     expect(order.locator("time[datetime]")).to_have_attribute("datetime", re.compile(r"T\d{2}:\d{2}:\d{2}Z$"))
 
-    merchant.goto(BASE + "/?page=merchant#products")
-    merchant.reload()
-    inventory = merchant.locator("details.inventory").filter(has_text="NORTH-01")
-    inventory.locator(":scope > summary").click()
-    expect(inventory).to_contain_text(re.compile(r"主仓[\s\S]*?在库\s+\d+\s+·\s+预占\s+1\s+·\s+可售\s+\d+"))
+    assert main_warehouse_balance() == (on_hand, reserved + 1, available - 1)
     expect(order.get_by_role("button", name="模拟支付")).to_have_count(1)
     order.get_by_role("button", name="模拟支付").click()
     expect(order.get_by_role("heading", level=2)).to_contain_text("已付款")
