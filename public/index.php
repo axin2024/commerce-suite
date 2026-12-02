@@ -283,9 +283,38 @@ function field(string $name, string|int $value): string
     return '<input type="hidden" name="' . e($name) . '" value="' . e($value) . '">';
 }
 
-function form(string $action): void
+function form(string $action, bool $upload = false): void
 {
-    echo '<form method="post" action="/">', field('csrf', $_SESSION['csrf']), field('action', $action);
+    echo '<form method="post" action="/"', $upload ? ' enctype="multipart/form-data"' : '', '>',
+        field('csrf', $_SESSION['csrf']), field('action', $action);
+}
+
+function uploadedReviewImages(): array
+{
+    $uploads = $_FILES['review_images'] ?? ['error' => []];
+    if (!is_array($uploads['error']) || count($uploads['error']) > Commerce::REVIEW_MAX_IMAGES) {
+        throw new RuleViolation('最多可上传三张晒单图片。');
+    }
+    $images = [];
+    foreach ($uploads['error'] as $index => $error) {
+        if ($error === UPLOAD_ERR_NO_FILE) {
+            continue;
+        }
+        $path = $uploads['tmp_name'][$index] ?? null;
+        if ($error !== UPLOAD_ERR_OK || !is_string($path) || !is_uploaded_file($path)
+            || ($uploads['size'][$index] ?? PHP_INT_MAX) > Commerce::REVIEW_IMAGE_BYTES) {
+            throw new RuleViolation('图片上传失败，每张图片须在 2 MiB 以内。');
+        }
+        $content = file_get_contents($path, length: Commerce::REVIEW_IMAGE_BYTES + 1);
+        if ($content === false) {
+            throw new RuleViolation('图片读取失败，请重新选择文件。');
+        }
+        $images[] = $content;
+    }
+    if ($images && input('share_photos') !== '1') {
+        throw new RuleViolation('请确认同意公开展示通过审核的晒单图片。');
+    }
+    return $images;
 }
 
 function badge(string $status): string
@@ -293,7 +322,7 @@ function badge(string $status): string
     $labels = [
         'pending' => '待审核', 'active' => '已启用', 'rejected' => '已拒绝', 'suspended' => '暂停营业',
         'draft' => '草稿', 'archived' => '已归档', 'unpaid' => '待付款',
-        'paid' => '已付款', 'ready' => '待履约', 'fulfilled' => '已履约', 'partial' => '部分发货',
+        'paid' => '已付款', 'ready' => '待履约', 'fulfilled' => '已履约', 'partial' => '部分发货', 'partially_received' => '部分收货',
         'shipped' => '待签收',
         'pickup_pending' => '待备货', 'pickup_prepared' => '待提货',
         'cancelled' => '已取消', 'approved' => '已退款',
@@ -730,6 +759,52 @@ try {
                     }
                     $_SESSION['notice'] = '订单已关闭。原订单占用的库存、优惠券和积分已释放。';
                     redirect($next, $nextParams);
+                case 'buyer_parcel_confirm':
+                    $next = 'orders';
+                    $suborder = $app->confirmBuyerParcel($id, number('shipment'));
+                    $_SESSION['notice'] = '包裹已确认收货。';
+                    redirect('orders', ['order_number' => $suborder], 'suborder-' . $suborder);
+                case 'product_review':
+                    $next = 'write_review';
+                    $item = number('item');
+                    $nextParams = ['item' => $item];
+                    $app->submitProductReview($id, $item, number('rating', 1, 5), input('body'), uploadedReviewImages());
+                    $_SESSION['notice'] = '评价已提交，晒单图片通过审核后会公开。';
+                    redirect($next, $nextParams);
+                case 'review_report':
+                    $next = 'product';
+                    $nextParams = ['product' => number('product')];
+                    $nextFragment = 'product-reviews';
+                    $app->reportProductReview($id, number('review'),
+                        input('image') === '' ? null : number('image'), input('reason'));
+                    break;
+                case 'review_reply':
+                    $next = 'review_replies';
+                    $nextParams = ['before' => number('before', 0)];
+                    $nextFragment = 'review-' . number('review');
+                    $app->replyToProductReview($id, number('review'), number('version', 0), input('body'));
+                    break;
+                case 'review_moderate':
+                case 'review_appeal_decide':
+                    $next = 'review_moderation';
+                    $review = number('review');
+                    $nextParams = ['review' => $review];
+                    if ($action === 'review_moderate') {
+                        $app->moderateProductReview($id, $review, input('image') === '' ? null : number('image'),
+                            number('version'), input('state'), input('reason'));
+                    } else {
+                        $app->resolveProductReviewAppeal($id, $review, number('decision'), number('version'),
+                            input('resolution'), input('reason'));
+                    }
+                    break;
+                case 'review_appeal':
+                    $next = 'write_review';
+                    $item = number('item');
+                    $decision = number('decision');
+                    $nextParams = ['item' => $item];
+                    $nextFragment = 'decision-' . $decision;
+                    $app->appealProductReview($id, $item, $decision, input('reason'));
+                    break;
                 case 'review':
                     $shop = number('shop');
                     if ($role === 'admin' && input('return_to_review') === '1') {
@@ -1213,6 +1288,23 @@ try {
         $page = 'store';
         $storeSlug = $match[1];
     }
+    if ($page === 'review_image') {
+        $imageId = filter_var($_GET['image'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $private = ($_GET['preview'] ?? '') === '1';
+        header('Cache-Control: private, no-store');
+        $image = $imageId && (!$private || $id) ? $app->productReviewImage($imageId, $private ? $id : 0) : null;
+        if (!$image) {
+            http_response_code(404);
+            exit;
+        }
+        header('Content-Type: image/webp');
+        header('Content-Length: ' . strlen($image['content']));
+        session_write_close();
+        if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+            echo $image['content'];
+        }
+        exit;
+    }
     if ($page === 'store_media') {
         $mediaId = filter_var($_GET['media'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $private = ($_GET['preview'] ?? '') === '1';
@@ -1245,6 +1337,8 @@ try {
         'settlements' => ['admin', 'finance', 'merchant', 'payout'],
         'channel_bills' => ['finance', 'merchant'],
         'merchant_orders' => ['merchant'], 'sales_channels' => ['merchant'],
+        'write_review' => ['buyer'], 'review_notices' => ['buyer'],
+        'review_replies' => ['merchant'], 'review_moderation' => ['admin'],
         'procurement' => ['admin', 'buyer', 'merchant', 'finance'],
     ];
     if ($page==='procurement' && isset($_GET['download'])) {
@@ -1303,6 +1397,7 @@ try {
         $page = 'home';
     } elseif (!in_array($role, $scope[$page], true)
         || ($page === 'merchant_orders' && !Commerce::canManage($user, 'fulfillment'))
+        || ($page === 'review_replies' && !Commerce::canManage($user, 'support'))
         || ($page === 'exchanges' && $role === 'merchant' && !Commerce::canManage($user, 'fulfillment'))
         || ($page === 'funnel' && $role === 'merchant' && !Commerce::canManage($user,'finance'))
         || ($page === 'storefront_manage' && !Commerce::canManage($user, 'catalog'))

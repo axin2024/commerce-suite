@@ -32,7 +32,7 @@
 
 ## 本机运行
 
-需要 64 位 PHP 8.2 或以上和 `pdo_mysql`。新部署使用 MySQL 8.4 LTS，现有 MySQL 8.0.16 或更高补丁版的 8.0 部署仍可运行。本项目无需安装 Composer 依赖。先创建空库 `commerce_suite` 和有该库权限的专用账号。
+需要 64 位 PHP 8.2 或以上和 `pdo_mysql`。晒单图片上传需要启用带 JPEG、PNG、WebP 支持的 GD 扩展。新部署使用 MySQL 8.4 LTS，现有 MySQL 8.0.16 或更高补丁版的 8.0 部署仍可运行。本项目无需安装 Composer 依赖。先创建空库 `commerce_suite` 和有该库权限的专用账号。
 
 ```sh
 export COMMERCE_DSN='mysql:host=127.0.0.1;port=3306;dbname=commerce_suite;charset=utf8mb4'

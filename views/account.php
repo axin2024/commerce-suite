@@ -5,6 +5,7 @@
         <?php form('logout'); ?><button class="secondary">退出登录</button></form>
     </section>
     <?php if ($role === 'buyer'): ?>
+        <p><a href="/?page=review_notices">评价处置与申诉通知</a></p>
         <?php require __DIR__ . '/account_delivery.php'; ?>
         <?php require __DIR__ . '/favorites.php'; ?>
         <section class="panel" id="wishes"><h2>到货订阅</h2>

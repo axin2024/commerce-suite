@@ -33,7 +33,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_mysql
+          extensions: pdo_mysql, gd
           coverage: none
       - run: find src public bin views tests database examples -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Run MySQL integration checks
@@ -104,6 +104,15 @@ jobs:
           php tests/cart_checkout.php
           python3 tests/cart_checkout_web.py
           php tests/regional_delivery.php
+      - name: Check parcel receipt, purchased reviews and content moderation
+        env:
+          COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4
+        run: |
+          php -r 'require "src/bootstrap.php"; database()->exec("CREATE DATABASE commerce_reviews_test CHARACTER SET utf8mb4");'
+          export COMMERCE_DSN="${COMMERCE_DSN/commerce_suite_test/commerce_reviews_test}"
+          php bin/commerce.php migrate
+          php bin/commerce.php seed
+          php tests/product_reviews.php
       - name: Run catalog channel HTTP checks
         env:
           COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4

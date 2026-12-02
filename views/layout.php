@@ -21,8 +21,10 @@
                 <a href="/?page=cart"<?= $page === 'cart' ? ' aria-current="page"' : '' ?>>购物车 <span class="counter"><?= count($cart) ?></span></a>
             <?php elseif ($role === 'merchant'): ?>
                 <a href="/?page=merchant">商家中心</a>
+                <?php if (Commerce::canManage($user, 'support')): ?><a href="/?page=review_replies">店铺评价</a><?php endif; ?>
             <?php elseif ($role === 'admin' || $role === 'finance'): ?>
                 <a href="/?page=platform">平台运营</a>
+                <?php if ($role === 'admin'): ?><a href="/?page=review_moderation">评价治理</a><?php endif; ?>
                 <a href="/?page=settlements">结算中心</a>
                 <?php if ($role === 'finance'): ?><a href="/?page=channel_bills">渠道对账</a><?php endif; ?>
             <?php elseif ($role === 'payout'): ?>

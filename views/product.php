@@ -93,6 +93,7 @@
             <?php $previewDetailMedia = false; $enableDetailZoom = true; require __DIR__ . '/product_detail_blocks.php'; ?>
         </section>
     <?php endif; ?>
+    <?php require __DIR__ . '/product_reviews.php'; ?>
     <?php if ($gallery || $detailBlocks): ?>
         <dialog class="product-image-zoom" aria-label="查看商品图片" data-product-zoom-dialog>
             <form method="dialog"><button class="secondary" autofocus>关闭大图</button></form>

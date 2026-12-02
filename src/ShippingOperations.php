@@ -76,7 +76,8 @@ trait ShippingOperations
 
     public function shipments(int $order, ?int $after = null): array
     {
-        $sql = 'SELECT s.id,s.carrier,s.tracking,s.dispatched_at,s.delivered_at,w.name AS warehouse_name,
+        $sql = 'SELECT s.id,s.carrier,s.tracking,s.dispatched_at,s.delivered_at,s.buyer_confirmed_at,w.name AS warehouse_name,
+            ' . self::OPEN_PARCEL_CLAIM . ' AS has_claim,
             (SELECT SUM(si.quantity) FROM shipment_items si WHERE si.shipment_id=s.id) AS units,
             latest.event_type,latest.occurred_at
             FROM shipments s JOIN warehouses w ON w.id=s.warehouse_id
@@ -157,11 +158,7 @@ trait ShippingOperations
             if ($type === 'delivered' && !$shipment['delivered_at']) {
                 $this->query('UPDATE shipments SET delivered_at=UTC_TIMESTAMP() WHERE id=?', [$identity['id']]);
                 $this->audit(null, 'shipping.delivered', (int) $identity['id'], ['event_id' => (int) $event['id']]);
-                if ($order['status'] === 'shipped' && !$this->one(
-                    'SELECT id FROM shipments WHERE merchant_order_id=? AND delivered_at IS NULL LIMIT 1 FOR SHARE', [$orderId],
-                )) {
-                    $this->completeMerchantOrder($order, null);
-                }
+                $this->completeDeliveredOrder($order, null);
             }
             return ['event_id' => (int) $event['id'], 'shipment_id' => (int) $identity['id'], 'status' => $type];
         });

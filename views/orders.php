@@ -23,13 +23,17 @@ $merchantOrdersByOrder = [];
 if ($orders) {
     $orderIds = array_column($orders, 'id');
     $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
-    $merchantOrders = $app->rows("SELECT m.*,s.name,p.location_name,p.location_address,p.opening_hours,p.prepared_at,p.used_at,p.code_expires_at
+    $merchantOrders = $app->rows("SELECT m.*,s.name,p.location_name,p.location_address,p.opening_hours,p.prepared_at,p.used_at,p.code_expires_at,
+        EXISTS (SELECT 1 FROM shipments sh WHERE sh.merchant_order_id=m.id
+            AND (sh.delivered_at IS NOT NULL OR sh.buyer_confirmed_at IS NOT NULL)) AS has_received_parcel
         FROM merchant_orders m JOIN shops s ON s.id=m.shop_id LEFT JOIN order_pickups p ON p.merchant_order_id=m.id
         WHERE m.order_id IN ($placeholders) ORDER BY m.id", $orderIds);
     foreach ($merchantOrders as $merchantOrder) {
         $merchantOrder['fulfillment_status'] = $merchantOrder['status'];
         if ($merchantOrder['status'] === 'ready' && $merchantOrder['location_name']) {
             $merchantOrder['fulfillment_status'] = $merchantOrder['prepared_at'] ? 'pickup_prepared' : 'pickup_pending';
+        } elseif ($merchantOrder['has_received_parcel'] && in_array($merchantOrder['status'], ['partial', 'shipped'], true)) {
+            $merchantOrder['fulfillment_status'] = 'partially_received';
         }
         $merchantOrdersByOrder[$merchantOrder['order_id']][] = $merchantOrder;
     }
@@ -168,13 +172,15 @@ foreach ($orders as $order) {
                         <?php endif; ?>
                     <?php endif; ?>
                 <?php endif; ?>
-                <?php foreach ($app->rows('SELECT i.*,r.color,r.size,attributes.release_id AS attribute_release,
+                <?php $receivedUnits = $order['status'] === 'paid' ? $app->buyerReceivedUnits($id, (int) $merchantOrder['id']) : [];
+                foreach ($app->rows('SELECT i.*,r.color,r.size,attributes.release_id AS attribute_release,
                     EXISTS (SELECT 1 FROM product_release_details d WHERE d.release_id=i.product_release_id) AS has_detail_snapshot,
                     b.code AS preorder_code,b.expected_on,b.received_at,op.state AS preorder_allocation,
                     (SELECT COALESCE(SUM(' . Commerce::OPEN_RETURN_QUANTITY . '),0) FROM refunds r WHERE r.item_id=i.id) AS pending_qty
                     ,(SELECT COUNT(*) FROM sale_exchanges x WHERE x.item_id=i.id AND x.state NOT IN (\'cancelled\',\'rejected\')) AS exchange_qty
-                    ,v.title AS venue_title,a.saving AS venue_saving,o.venue_id
+                    ,v.title AS venue_title,a.saving AS venue_saving,o.venue_id,pr.id AS review_id
                     FROM order_items i LEFT JOIN product_releases r ON r.id=i.product_release_id
+                    LEFT JOIN product_reviews pr ON pr.order_item_id=i.id
                     LEFT JOIN catalog_release_attributes attributes ON attributes.release_id=r.id
                     LEFT JOIN venue_order_allocations a ON a.item_id=i.id LEFT JOIN venue_offers o ON o.id=a.offer_id
                     LEFT JOIN market_venues v ON v.id=o.venue_id
@@ -218,7 +224,14 @@ foreach ($orders as $order) {
                                 }; require __DIR__ . '/preorder_terms.php'; ?>
                             <?php endif; ?>
                             <?php if ($item['venue_id']): ?><p><?= e($item['venue_title']) ?> #<?= e($item['venue_id']) ?> · 会场优惠 <?= cash($item['venue_saving']) ?></p><?php endif; ?>
-                            <div class="muted">实付 <?= cash($item['quantity'] * $item['unit_price'] - $item['discount']) ?> · 已退 <?= e($item['refunded_quantity']) ?></div></div>
+                            <div class="muted">实付 <?= cash($item['quantity'] * $item['unit_price'] - $item['discount']) ?> · 已退 <?= e($item['refunded_quantity']) ?></div>
+                            <?php if (isset($receivedUnits[$item['id']])): $received = $receivedUnits[$item['id']]; ?>
+                                <p class="muted" data-received-item="<?= e($item['id']) ?>">已收 <?= e($received) ?> 件 · 待收 <?= e($item['quantity'] - $received) ?> 件</p>
+                                <?php if ($received === (int) $item['quantity']): ?>
+                                    <a href="/?page=write_review&amp;item=<?= e($item['id']) ?>"><?= $item['review_id'] ? '查看我的评价' : '评价已购商品' ?></a>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
                         <?php if ($merchantOrder['status'] === 'fulfilled' && $remaining > 0): ?>
                             <a href="/?page=exchanges&amp;item=<?= e($item['id']) ?>">选择替换商品</a>
                             <details><summary>申请退货退款</summary>
