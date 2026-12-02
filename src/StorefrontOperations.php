@@ -37,9 +37,13 @@ trait StorefrontOperations
             }
             if ($actor['role'] === 'admin') {
                 return $this->one("SELECT m.mime,m.content FROM storefront_media m WHERE m.id=? AND (
-                    EXISTS (SELECT 1 FROM storefront_revisions r WHERE r.cover_id=m.id AND r.shop_id=m.shop_id AND r.state='pending')
+                    EXISTS (SELECT 1 FROM storefront_revisions r WHERE r.cover_id=m.id AND r.shop_id=m.shop_id
+                        AND (r.state='pending' OR EXISTS (SELECT 1 FROM storefront_revisions p
+                            WHERE p.pending_shop_id=r.shop_id AND p.review_base_id=r.id)))
                     OR EXISTS (SELECT 1 FROM product_release_media rm JOIN product_releases r ON r.id=rm.release_id
-                        JOIN products p ON p.id=r.product_id WHERE rm.media_id=m.id AND p.shop_id=m.shop_id AND r.state='pending'))", [$media]);
+                        JOIN products p ON p.id=r.product_id WHERE rm.media_id=m.id AND p.shop_id=m.shop_id
+                        AND (r.state='pending' OR EXISTS (SELECT 1 FROM product_releases pending
+                            WHERE pending.pending_product_id=r.product_id AND pending.review_base_id=r.id))))", [$media]);
             }
             return null;
         }
@@ -63,17 +67,13 @@ trait StorefrontOperations
         }
         return $this->transaction(function () use ($merchant, $base, $slug, $title, $description, $cover, $sections): int {
             $shop = $this->lockMerchantCatalog($merchant);
-            $latest = $this->latestStorefront($shop);
+            $latest = $this->latestStorefront($shop, true);
             if ((int) ($latest['id'] ?? 0) !== $base) {
                 throw new RuleViolation('店铺已有更新版本，请刷新后再编辑。');
             }
             $this->requireOwnedMedia($shop, $cover === null ? [] : [$cover]);
             $this->requireAvailableStorefrontSlug($shop, $slug);
             $sections = $this->storefrontSections($shop, $sections);
-            if ($latest && $latest['state'] === 'pending') {
-                $this->query("UPDATE storefront_revisions SET state='withdrawn' WHERE id=?", [$base]);
-                $this->audit($merchant, 'storefront.withdrawn', $base, ['shop_id' => $shop]);
-            }
             $revision = $this->insert("INSERT INTO storefront_revisions
                 (shop_id,slug,title,description,cover_id,sections,state,updated_by) VALUES (?,?,?,?,?,?,'draft',?)",
                 [$shop, $slug, $title, $description, $cover, json_encode($sections, JSON_THROW_ON_ERROR), $merchant]);
@@ -116,27 +116,46 @@ trait StorefrontOperations
     {
         $this->transaction(function () use ($merchant, $revision): void {
             $shop = $this->lockMerchantCatalog($merchant);
-            $latest = $this->latestStorefront($shop);
+            $latest = $this->latestStorefront($shop, true);
             if ((int) ($latest['id'] ?? 0) !== $revision || !in_array($latest['state'] ?? '', ['draft', 'pending'], true)) {
                 throw new RuleViolation('请提交当前的店铺草稿。');
             }
             if ($latest['state'] === 'draft') {
                 $this->requireAvailableStorefrontSlug($shop, $latest['slug']);
-                $this->query("UPDATE storefront_revisions SET state='pending' WHERE id=?", [$revision]);
-                $this->audit($merchant, 'storefront.submitted', $revision, ['shop_id' => $shop]);
+                $this->withdrawPendingStorefront($merchant, $shop);
+                $live = $this->one('SELECT revision_id FROM storefront_live WHERE shop_id=? FOR UPDATE', [$shop]);
+                $base = $live['revision_id'] ?? null;
+                $this->query("UPDATE storefront_revisions SET state='pending',review_base_id=? WHERE id=?", [$base, $revision]);
+                $this->audit($merchant, 'storefront.submitted', $revision, ['shop_id' => $shop, 'based_on' => $base]);
             }
         });
     }
 
-    public function reviewStorefront(int $admin, int $revision, bool $approve, string $reason): void
+    public function withdrawStorefrontReview(int $merchant, int $revision): void
     {
-        $this->actor($admin, 'admin');
-        $reason = trim($reason);
-        if (strlen($reason) > 250 || (!$approve && $reason === '')) {
-            throw new RuleViolation('请填写审核意见。');
+        $this->transaction(function () use ($merchant, $revision): void {
+            $this->withdrawPendingStorefront($merchant, $this->lockMerchantCatalog($merchant), $revision);
+        });
+    }
+
+    private function withdrawPendingStorefront(int $merchant, int $shop, ?int $expected = null): void
+    {
+        $pending = $this->one('SELECT id FROM storefront_revisions WHERE pending_shop_id=? FOR UPDATE', [$shop]);
+        if ($expected !== null && (int) ($pending['id'] ?? 0) !== $expected) {
+            throw new RuleViolation('待审店面版本已变化，请刷新页面。');
         }
+        if ($pending) {
+            $this->query("UPDATE storefront_revisions SET state='withdrawn' WHERE id=?", [$pending['id']]);
+            $this->audit($merchant, 'storefront.withdrawn', (int) $pending['id'], ['shop_id' => $shop]);
+        }
+    }
+
+    public function reviewStorefront(
+        int $admin, int $revision, bool $approve, string $reason, array $fields = [], bool $needsChanges = false,
+    ): void {
+        $this->actor($admin, 'admin');
         try {
-            $this->transaction(function () use ($admin, $revision, $approve, $reason): void {
+            $this->transaction(function () use ($admin, $revision, $approve, $reason, $fields, $needsChanges): void {
                 $identity = $this->one('SELECT shop_id FROM storefront_revisions WHERE id=?', [$revision]);
                 if (!$identity) {
                     throw new RuleViolation('店面版本不存在。');
@@ -144,28 +163,35 @@ trait StorefrontOperations
                 $shop = (int) $identity['shop_id'];
                 $status = $this->one('SELECT status FROM shops WHERE id=? FOR UPDATE', [$shop]);
                 $row = $this->one('SELECT * FROM storefront_revisions WHERE id=? FOR UPDATE', [$revision]);
-                $decision = $approve ? 'approved' : 'rejected';
-                if ($row['state'] === $decision && $row['review_reason'] === $reason) {
+                $decision = $approve ? 'approved' : ($needsChanges ? 'needs_changes' : 'rejected');
+                if ($this->sameReviewDecision($row, $admin, $decision, $reason, $fields)) {
                     return;
                 }
                 if ($row['state'] !== 'pending') {
-                    throw new RuleViolation('店面版本已处理或撤回，请刷新审核列表。');
+                    throw new RuleViolation('此店面版本目前为' . self::CATALOG_RELEASE_STATES[$row['state']] . '，请刷新审核列表。');
                 }
+                [$reason, $fields] = $this->validatedReviewNotes($decision, $reason, $fields, self::STOREFRONT_REVIEW_FIELDS);
+                $live = $this->one('SELECT revision_id FROM storefront_live WHERE shop_id=? FOR UPDATE', [$shop]);
+                if (($live['revision_id'] ?? null) !== $row['review_base_id']) {
+                    throw new RuleViolation('已发布店面版本已变化，请由商家重新提交。');
+                }
+                $comparison = $this->compareStorefrontReviewVersion($this->storefrontReviewVersion($revision));
                 if ($approve) {
                     if ($status['status'] !== 'active') {
                         throw new RuleViolation('店铺恢复营业后才能发布店面。');
                     }
                     $this->requireAvailableStorefrontSlug($shop, $row['slug']);
-                    $live = $this->one('SELECT shop_id FROM storefront_live WHERE shop_id=? FOR UPDATE', [$shop]);
                     if ($live) {
                         $this->query('UPDATE storefront_live SET slug=?,revision_id=? WHERE shop_id=?', [$row['slug'], $revision, $shop]);
                     } else {
                         $this->query('INSERT INTO storefront_live (shop_id,slug,revision_id) VALUES (?,?,?)', [$shop, $row['slug'], $revision]);
                     }
                 }
-                $this->query('UPDATE storefront_revisions SET state=?,reviewed_by=?,review_reason=?,reviewed_at=UTC_TIMESTAMP() WHERE id=?',
-                    [$decision, $admin, $reason, $revision]);
-                $this->audit($admin, 'storefront.reviewed', $revision, ['shop_id' => $shop, 'state' => $decision]);
+                $this->query('UPDATE storefront_revisions SET state=?,reviewed_by=?,review_reason=?,review_fields=?,reviewed_at=UTC_TIMESTAMP() WHERE id=?',
+                    [$decision, $admin, $reason, json_encode($fields, JSON_THROW_ON_ERROR), $revision]);
+                $this->audit($admin, 'storefront.reviewed', $revision,
+                    ['shop_id' => $shop, 'state' => $decision, 'based_on' => $row['review_base_id'],
+                        'changed_fields' => $this->changedCatalogReviewFields($comparison['before'], $comparison['after']), 'fields' => $fields]);
             });
         } catch (PDOException $error) {
             if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
@@ -182,16 +208,21 @@ trait StorefrontOperations
         }
     }
 
-    private function latestStorefront(int $shop): ?array
+    private function latestStorefront(int $shop, bool $lock = false): ?array
     {
-        return $this->one('SELECT * FROM storefront_revisions WHERE shop_id=? ORDER BY id DESC LIMIT 1', [$shop]);
+        return $this->one('SELECT * FROM storefront_revisions WHERE shop_id=? ORDER BY id DESC LIMIT 1'
+            . ($lock ? ' FOR UPDATE' : ''), [$shop]);
     }
 
     public function merchantStorefront(int $merchant): array
     {
         $actor = $this->shopActor($merchant, 'catalog');
-        return ['draft' => $this->latestStorefront((int) $actor['shop_id']),
-            'live' => $this->one('SELECT slug,revision_id FROM storefront_live WHERE shop_id=?', [$actor['shop_id']])];
+        $shop = (int) $actor['shop_id'];
+        return ['draft' => $this->latestStorefront($shop),
+            'live' => $this->one('SELECT slug,revision_id FROM storefront_live WHERE shop_id=?', [$shop]),
+            'pending' => $this->one('SELECT id FROM storefront_revisions WHERE pending_shop_id=?', [$shop]),
+            'review' => $this->one('SELECT id,state,review_reason,review_fields FROM storefront_revisions
+                WHERE shop_id=? AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC,id DESC LIMIT 1', [$shop])];
     }
 
     public function pendingStorefronts(int $admin): array
@@ -200,6 +231,51 @@ trait StorefrontOperations
         return $this->rows("SELECT r.*,s.name AS registry_name,m.alt AS cover_alt FROM storefront_revisions r
             JOIN shops s ON s.id=r.shop_id LEFT JOIN storefront_media m ON m.id=r.cover_id
             WHERE r.state='pending' ORDER BY r.id LIMIT 100");
+    }
+
+    public function storefrontReviewComparison(int $admin, int $revision): array
+    {
+        $this->actor($admin, 'admin');
+        $proposal = $this->storefrontReviewVersion($revision);
+        return ($proposal['state'] ?? null) === 'pending' ? $this->compareStorefrontReviewVersion($proposal) : [];
+    }
+
+    private function storefrontReviewVersion(int $revision): ?array
+    {
+        return $this->one('SELECT r.*,m.alt AS cover_alt FROM storefront_revisions r
+            LEFT JOIN storefront_media m ON m.id=r.cover_id WHERE r.id=?', [$revision]);
+    }
+
+    private function compareStorefrontReviewVersion(array $proposal): array
+    {
+        $base = $proposal['review_base_id'];
+        $published = $base === null ? null : $this->storefrontReviewVersion($base);
+        return ['base' => $base, 'before' => $published ? $this->storefrontReviewValues($published) : [],
+            'after' => $this->storefrontReviewValues($proposal), 'template' => null];
+    }
+
+    private function storefrontReviewValues(array $revision): array
+    {
+        $rows = [];
+        foreach (self::STOREFRONT_REVIEW_FIELDS as $key => $label) {
+            $value = $revision[$key];
+            $rows[$key] = ['key' => $key, 'label' => $label, 'value' => match ($key) {
+                'cover_id' => $value === null ? '' : '#' . $value . ' ' . $revision['cover_alt'],
+                'sections' => implode("\n", array_map(static fn(array $section): string => $section['name'] . ' · 商品 '
+                    . implode('、', array_map(static fn(int $id): string => '#' . $id, $section['products'])),
+                    json_decode($value, true, 512, JSON_THROW_ON_ERROR))),
+                default => $value,
+            }];
+            if ($key === 'cover_id' && $value !== null) {
+                $rows[$key]['media'] = ['id' => $value, 'alt' => $revision['cover_alt']];
+            }
+        }
+        return $rows;
+    }
+
+    public static function storefrontReviewNoteLabels(): array
+    {
+        return self::STOREFRONT_REVIEW_FIELDS;
     }
 
     public function publishedStorefront(string $slug): ?array

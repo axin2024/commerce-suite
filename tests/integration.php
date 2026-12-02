@@ -52,11 +52,19 @@ if ($worker==='receipt-interrupt-worker') {
     exit;
 }
 if (in_array($worker, ['race-worker', 'close-worker', 'pickup-worker', 'preorder-worker', 'settlement-worker', 'bill-worker', 'freight-worker',
-    'refund-worker','procurement-award-worker'], true)) {
+    'refund-worker','procurement-award-worker', 'catalog-review-worker'], true)) {
     echo "ready\n";
     fgets(STDIN);
     try {
-        if ($worker === 'procurement-award-worker') {
+        if ($worker === 'catalog-review-worker') {
+            try {
+                $approve = $argv[4] === 'approve';
+                $app->reviewSku((int) $argv[2], (int) $argv[3], $approve, $approve ? '' : '并发审核退回');
+                echo "decided\n";
+            } catch (RuleViolation $error) {
+                echo str_contains($error->getMessage(), '请刷新审核列表') ? "refresh\n" : "unexpected\n";
+            }
+        } elseif ($worker === 'procurement-award-worker') {
             $result = $app->proposeProcurementAward((int)$argv[2],(int)$argv[3],(int)$argv[4],(int)$argv[5],
                 [['line'=>1,'qty'=>60],['line'=>2,'qty'=>40]],$argv[6]);
             echo $result['status'] . "\n";
@@ -1686,6 +1694,56 @@ same($paidRace ? 1 : 0, count($app->rows('SELECT id FROM payments WHERE order_id
 same([$paidRace ? 'consumed' : 'released'], array_column($heldAllocation($captureRaceOrder), 'state'), 'the original allocation settles exactly once');
 same(['stock' => $paidRace ? 0 : 1, 'reserved' => 0, 'available' => $paidRace ? 0 : 1], $warehouseBalance($captureRaceSku),
     'the unit is either sold or returned to the same warehouse');
+
+$reviewSkuCode = "SKU-REVIEW-$tag";
+$reviewVersion = static fn(string $name, int $product, int $base, bool $draft = false, int $price = 8000): int =>
+    $app->submitSku($north, $product, $reviewSkuCode, $name, $price, 3, $home, '商品审核版本验证', '蓝', '标准',
+        true, true, $base, draft: $draft);
+$releaseA = $reviewVersion('公开 A', 0, 0);
+$reviewProduct = $app->reviewSku($admin, $releaseA, true);
+$historicalQuote = $app->quote($buyer, [$reviewProduct => 1], 'store', '', pickupLocations: $northLocations);
+$historicalOrder = $app->place($buyer, $historicalQuote['token']);
+$releaseB = $reviewVersion('送审 B', $reviewProduct, $releaseA, true, 9000);
+$app->submitSkuDraft($north, $reviewProduct, $releaseB);
+$app->submitSkuDraft($north, $reviewProduct, $releaseB);
+$releaseC = $reviewVersion('草稿 C', $reviewProduct, $releaseB, true, 10000);
+$pendingComparison = $app->skuReviewComparison($admin, $releaseB, true);
+same([$releaseA, '公开 A', '送审 B'], [$pendingComparison['base'], $pendingComparison['before']['name']['value'],
+    $pendingComparison['after']['name']['value']], 'review compares frozen submission with the published version');
+$productState = static fn(): array => array_values($app->rows('SELECT release_id,name,price FROM products WHERE id=?', [$reviewProduct])[0]);
+same([$releaseA, '公开 A', 8000], $productState(), 'saving a later draft leaves the public listing unchanged');
+denied(fn() => $app->reviewSku($north, $releaseB, true), 'merchant cannot approve own SKU');
+denied(fn() => $app->submitSkuDraft($north, $reviewProduct, $releaseB), 'older draft submission cannot overtake the current draft');
+same($reviewProduct, $app->reviewSku($admin, $releaseB, true), 'review publishes the submitted version despite a newer draft');
+same($reviewProduct, $app->reviewSku($admin, $releaseB, true), 'same reviewer can replay an identical decision');
+same([$releaseB, '送审 B', 9000], $productState(), 'only submitted B appears in the listing');
+same('draft', $app->rows('SELECT state FROM product_releases WHERE id=?', [$releaseC])[0]['state'], 'C remains editable');
+same([$releaseA, 8000], array_values($app->rows('SELECT i.product_release_id,i.unit_price FROM order_items i
+    JOIN merchant_orders m ON m.id=i.merchant_order_id WHERE m.order_id=? AND i.product_id=?', [$historicalOrder, $reviewProduct])[0]),
+    'historic order retains release A and its price');
+$rollback = $app->prepareSkuRollback($north, $reviewProduct, $releaseC, $releaseA);
+same(['draft', $releaseA], array_values($app->rows('SELECT state,draft_origin_id FROM product_releases WHERE id=?', [$rollback])[0]),
+    'rollback creates an auditable draft from the previous release');
+$app->submitSkuDraft($north, $reviewProduct, $rollback);
+$app->withdrawSkuReview($north, $reviewProduct, $rollback);
+denied(fn() => $app->reviewSku($admin, $rollback, true), 'withdrawn submission cannot publish', '已撤回');
+same([$releaseB, '送审 B', 9000], $productState(), 'withdraw preserves the current public listing');
+$rollback = $app->prepareSkuRollback($north, $reviewProduct, $rollback, $releaseA);
+$app->submitSkuDraft($north, $reviewProduct, $rollback);
+$app->reviewSku($admin, $rollback, true);
+same([$rollback, '公开 A', 8000], $productState(), 'approved rollback publishes a new immutable release');
+$secondReviewer = $app->provisionOperator("second-reviewer-$tag@example.test", $pw, 'admin');
+$raceRelease = $reviewVersion('并发审核 D', $reviewProduct, $rollback);
+denied(fn() => $app->withdrawSkuReview($north, $reviewProduct, $releaseB), 'stale withdrawal cannot affect the current queue');
+same(['decided', 'refresh'], compete('catalog-review-worker', [[$admin, $raceRelease, 'approve'],
+    [$secondReviewer, $raceRelease, 'reject']]), 'competing approvers produce one outcome and one refresh');
+$winner = $app->rows("SELECT a.actor_id,a.details,r.state,r.reviewed_by FROM audit_log a
+    JOIN product_releases r ON r.id=a.entity_id WHERE a.action='catalog.release_reviewed' AND a.entity_id=?", [$raceRelease]);
+same(1, count($winner), 'exactly one competing decision is audited');
+same($winner[0]['reviewed_by'], $winner[0]['actor_id'], 'audit and release name the same reviewer');
+same($winner[0]['state'] === 'approved' ? $raceRelease : $rollback, $productState()[0], 'product pointer agrees with winning decision');
+$outcome = json_decode($winner[0]['details'], true, flags: JSON_THROW_ON_ERROR);
+same([$rollback, ['name']], [$outcome['based_on'], $outcome['changed_fields']], 'audit preserves the compared version and changed field');
 
 putenv('APP_DEMO=0');
 denied(fn() => $app->place($buyer, $splitFreight($app, 1)['token']), 'external checkout requires a channel before reserving stock');

@@ -5,19 +5,23 @@
     <?php if (!$pendingStorefronts): ?><p class="muted">暂无待审核店面。</p><?php endif; ?>
     <?php foreach ($pendingStorefronts as $proposal): ?>
         <div class="storefront-review record">
-            <?php if ($proposal['cover_id']): ?><img src="<?= e(storefrontMediaUrl((int) $proposal['cover_id'], true)) ?>" width="120" height="90" alt="<?= e($proposal['cover_alt']) ?>" loading="lazy"><?php endif; ?>
             <div>
                 <strong><?= e($proposal['title']) ?> · 版本 #<?= e($proposal['id']) ?></strong>
                 <p><?= e($proposal['registry_name']) ?> · /s/<?= e($proposal['slug']) ?></p>
-                <p><?= e($proposal['description']) ?></p>
-                <?php foreach (json_decode($proposal['sections'], true, 512, JSON_THROW_ON_ERROR) as $section): ?>
-                    <p><?= e($section['name']) ?> · <?= count($section['products']) ?> 件商品</p>
-                <?php endforeach; ?>
             </div>
-            <?php form('storefront_review'); echo field('revision', $proposal['id']); ?>
+            <?php
+            $comparison = $app->storefrontReviewComparison($id, (int) $proposal['id']);
+            if (!$comparison): ?>
+                <p role="status">该版本的审核状态已变化，请刷新列表。</p>
+            <?php else:
+            form('storefront_review'); echo field('revision', $proposal['id']);
+            $canReview = true;
+            require __DIR__ . '/catalog_review_comparison.php'; ?>
             <label>审核意见<input name="reason" maxlength="250"></label>
             <button name="decision" value="approve">审核并发布</button>
-            <button class="secondary" name="decision" value="reject">拒绝发布</button></form>
+            <button class="secondary" name="decision" value="reject">拒绝发布</button>
+            <button class="secondary" name="decision" value="supplement">要求补件</button></form>
+            <?php endif; ?>
         </div>
     <?php endforeach; ?>
 </section>

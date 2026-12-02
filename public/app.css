@@ -259,6 +259,12 @@ th { background: #eef1e8; color: var(--ink); }
 .storefront-assets li { display: grid; gap: .25rem; max-width: 8rem; overflow-wrap: anywhere; }
 .storefront-assets img, .storefront-review img, .storefront-review-thumbnail { display: block; object-fit: cover; border-radius: .35rem; }
 .storefront-review-thumbnail { display: inline-block; margin: 0 .3rem .3rem 0; }
+.catalog-review-table table { white-space: normal; min-width: 32rem; }
+.catalog-review-table caption { font-weight: 650; text-align: left; padding-block: .45rem; }
+.catalog-review-table th, .catalog-review-table td { vertical-align: top; overflow-wrap: anywhere; }
+.catalog-review-table input { min-width: 9rem; }
+.catalog-review-changed th { background: #e3eee2; }
+.catalog-review-notes { margin-block: .7rem; padding: .5rem .85rem; border-inline-start: 3px solid var(--line); }
 .storefront-filters { min-width: 0; flex-basis: 100%; }
 .storefront-filters .inputs { margin-top: .5rem; }
 .checkout-panel form:has(select[name="channel"]) .cart-line-fulfillment { display: none; }

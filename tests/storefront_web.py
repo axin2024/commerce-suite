@@ -48,7 +48,7 @@ def create_sku(page, sku, family, color, stock, gallery):
     editor.get_by_label("系列").fill(family)
     editor.get_by_label("颜色").fill(color)
     editor.get_by_label("售价（元）", exact=True).fill("80.00")
-    editor.get_by_label("分类").select_option(index=1)
+    editor.get_by_label("分类").select_option(label="箱包")
     editor.get_by_text("规格图片", exact=True).click()
     for index, media_id in enumerate(gallery, start=1):
         editor.locator('select[name="gallery[]"]').nth(index - 1).select_option(media_id)

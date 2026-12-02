@@ -262,7 +262,7 @@ trait CatalogAttributes
             [$family, $category]);
     }
 
-    private function saveReleaseAttributes(int $release, int $family, int $category, int $base, ?array $input): void
+    private function saveReleaseAttributes(int $release, int $family, int $category, int $base, ?array $input, bool $draft = false, int $origin = 0): void
     {
         $template = $this->lockedCategoryTemplate($category);
         if (!$template) {
@@ -279,10 +279,30 @@ trait CatalogAttributes
         $defaults = $this->seriesAttributeDefaults($family, $category);
         $series = $this->attributeObject($defaults['series_defaults'] ?? null);
         $original = $series;
-        $previous = $base ? $this->one('SELECT a.sku_overrides FROM catalog_release_attributes a
+        $source = $origin ?: $base;
+        $previous = $source ? $this->one('SELECT a.sku_overrides,a.series_defaults,a.series_base,a.updates_defaults,r.state
+            FROM catalog_release_attributes a
             JOIN product_releases r ON r.id=a.release_id WHERE a.release_id=? AND r.family_id=? AND r.category_id=? FOR SHARE',
-            [$base, $family, $category]) : null;
+            [$source, $family, $category]) : null;
         $overrides = $this->attributeObject($previous['sku_overrides'] ?? null);
+        $previousDefaults = $this->attributeObject($previous['series_defaults'] ?? null);
+        if ($previous && $origin) {
+            $overrides = array_replace($previousDefaults, $overrides);
+        } elseif (!empty($previous['updates_defaults']) && !in_array($previous['state'], ['approved', 'legacy'], true)) {
+            $previousBase = $previous['series_base'] === null ? [] : $this->attributeObject($this->one(
+                'SELECT series_defaults FROM catalog_release_attributes WHERE release_id=? FOR SHARE', [$previous['series_base']]
+            )['series_defaults'] ?? null);
+            foreach (array_unique(array_merge(array_keys($previousBase), array_keys($previousDefaults))) as $key) {
+                if (($previousBase[$key] ?? null) === ($previousDefaults[$key] ?? null)) {
+                    continue;
+                }
+                if (isset($previousDefaults[$key])) {
+                    $series[$key] = $previousDefaults[$key];
+                } else {
+                    unset($series[$key]);
+                }
+            }
+        }
         foreach ($template['fields'] as $field) {
             $key = $field['key'];
             if (array_key_exists($key, $input['defaults'] ?? [])) {
@@ -311,7 +331,7 @@ trait CatalogAttributes
         $overrides = array_intersect_key($overrides, $keys);
         $effective = array_replace($series, $overrides);
         $problems = $this->attributeProblems($template['fields'], $effective);
-        if ($problems) {
+        if ($problems && !$draft) {
             throw new CatalogAttributeViolation(array_key_first($problems), implode('；', $problems) . '。');
         }
         $this->query('INSERT INTO catalog_release_attributes
@@ -319,14 +339,14 @@ trait CatalogAttributes
             [$release, $template['id'], $defaults['release_id'] ?? null, json_encode((object) $series, JSON_THROW_ON_ERROR),
                 json_encode((object) $overrides, JSON_THROW_ON_ERROR), (int) ($original != $series)]);
         foreach ($effective as $key => $value) {
-            if ($keys[$key]['type'] !== 'composition') {
+            if ($keys[$key]['type'] !== 'composition' && $this->isCompatibleAttribute($keys[$key], $value)) {
                 $this->query('INSERT INTO catalog_release_attribute_values (release_id,attribute_key,value_type,filter_value)
                     VALUES (?,?,?,?)', [$release, $key, $keys[$key]['type'], (string) $value]);
             }
         }
     }
 
-    private function approveReleaseAttributes(int $release, array $proposal): void
+    private function checkReleaseAttributes(int $release, array $proposal, bool $publish): void
     {
         if ($proposal['category_id'] === null) {
             return;
@@ -346,7 +366,12 @@ trait CatalogAttributes
         if (($latest['release_id'] ?? null) !== $attributes['series_base']) {
             throw new RuleViolation('审核期间系列默认值已更新，请由商家重新提交。');
         }
-        if ($attributes['updates_defaults']) {
+        $effective = array_replace($this->attributeObject($attributes['series_defaults']), $this->attributeObject($attributes['sku_overrides']));
+        $problems = $this->attributeProblems($template['fields'], $effective);
+        if ($problems) {
+            throw new CatalogAttributeViolation(array_key_first($problems), implode('；', $problems) . '。');
+        }
+        if ($publish && $attributes['updates_defaults']) {
             $this->query('INSERT INTO catalog_series_attributes (family_id,category_id,release_id) VALUES (?,?,?)
                 ON DUPLICATE KEY UPDATE release_id=?', [$family, $category, $release, $release]);
         }
@@ -408,7 +433,7 @@ trait CatalogAttributes
         $rows = [];
         foreach ($this->attributeObject($snapshot['fields'] ?? null) as $field) {
             $value = $values[$field['key']] ?? null;
-            if ($value !== null) {
+            if ($value !== null && $this->isCompatibleAttribute($field, $value)) {
                 $rows[$field['key']] = $field + ['value' => $this->formatAttribute($field, $value)];
             }
         }

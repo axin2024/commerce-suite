@@ -14,7 +14,8 @@ $productBatches = [];
 foreach ($app->merchantPreorders((int) $user['id']) as $batch) {
     $productBatches[$batch['product_id']][] = $batch;
 }
-$releaseStates = ['legacy' => '旧版导入', 'pending' => '待审核', 'approved' => '通过', 'rejected' => '拒绝', 'withdrawn' => '已撤回'];
+$releaseStates = Commerce::CATALOG_RELEASE_STATES;
+$selectedVersion = filter_var($_GET['sku_version'] ?? null, FILTER_VALIDATE_INT);
 $galleryAssets = $app->merchantStorefrontMedia((int) $user['id']);
 $skuForm = static function (?array $product) use ($app, $categories, $galleryAssets, $categoryNames, $attributeTemplates, $attributeRetry): void {
     $retry = ($attributeRetry['product'] ?? null) === ($product['id'] ?? 0) ? $attributeRetry : [];
@@ -71,7 +72,10 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
             </div>
         </details>
     <?php endif; ?>
-    <button>提交发布审核</button></form>
+    <div class="inline">
+        <button>提交发布审核</button>
+        <button class="secondary" name="stage" value="draft">保存草稿并预览</button>
+    </div></form>
     <?php
 };
 ?>
@@ -99,7 +103,8 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
         <?php if ($categories): $skuForm(null); else: ?><p class="muted">请先由平台添加商品分类。</p><?php endif; ?>
     </details>
     <?php foreach ($products as $product): ?>
-        <details class="inventory"<?= ($attributeRetry['product'] ?? null) === $product['id'] ? ' open' : '' ?>>
+        <details class="inventory" id="sku-version-<?= e($product['latest_id'] ?? 0) ?>"<?= ($attributeRetry['product'] ?? null) === $product['id']
+            || $selectedVersion === $product['latest_id'] ? ' open' : '' ?>>
             <summary><?= e($product['name']) ?> · <?= e($product['sku']) ?> · <?= cash($product['price']) ?> · <?= e([
                 'active' => '在售', 'draft' => '待发布', 'archived' => '已下架',
             ][$product['status']]) ?>
@@ -107,10 +112,56 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
             </summary>
             <?php if ($product['latest_id']): ?>
                 <p class="muted">最新版本 #<?= e($product['latest_id']) ?> · <?= e($releaseStates[$product['review_state']]) ?>
-                    <?php if ($product['review_reason']): ?> · <?= e($product['review_reason']) ?><?php endif; ?>
+                    <?php if ($product['release_id']): ?> · 已发布版本 #<?= e($product['release_id']) ?><?php endif; ?>
+                    <?php if ($product['draft_origin_id']): ?> · 回滚来源 #<?= e($product['draft_origin_id']) ?><?php endif; ?>
                 </p>
             <?php endif; ?>
+            <?php if ($product['pending_release']):
+                form('sku_withdraw_review'); echo field('product', $product['id']), field('release', $product['pending_release']); ?>
+                <p>待审版本 #<?= e($product['pending_release']) ?> <button class="secondary">撤回待审版本</button></p>
+                </form>
+            <?php endif; ?>
+            <?php if (in_array($product['decision_state'], ['rejected', 'needs_changes'], true)):
+                $decision = ['id' => $product['decided_release'], 'state' => $product['decision_state'],
+                    'review_reason' => $product['decision_reason'], 'review_fields' => $product['decision_fields']];
+                $noteLabels = $app->skuReviewNoteLabels((int) $user['id'], (int) $decision['id']);
+                require __DIR__ . '/catalog_review_notes.php';
+            endif; ?>
+            <?php if ($product['review_state'] === 'draft'):
+                $comparison = $app->skuReviewComparison((int) $user['id'], (int) $product['latest_id'], false);
+                $canReview = false; ?>
+                <details<?= $selectedVersion === $product['latest_id'] ? ' open' : '' ?>>
+                    <summary>预览草稿差异</summary>
+                    <?php require __DIR__ . '/catalog_review_comparison.php'; ?>
+                    <?php form('sku_submit_draft'); echo field('product', $product['id']), field('release', $product['latest_id']); ?>
+                    <button>提交已保存草稿</button></form>
+                </details>
+            <?php endif; ?>
             <?php $skuForm($product); ?>
+            <?php $history = $app->skuReviewHistory((int) $user['id'], (int) $product['id']);
+            $rollbackVersions = array_filter($history, static fn(array $version): bool => $version['id'] !== $product['release_id']
+                && $version['category_id'] !== null && in_array($version['state'], ['approved', 'legacy'], true)); ?>
+            <?php if ($history): ?>
+                <details><summary>版本记录与回滚</summary>
+                    <ul>
+                        <?php foreach ($history as $version): ?>
+                            <li>#<?= e($version['id']) ?> · <?= e($version['name']) ?> · <?= e($releaseStates[$version['state']]) ?>
+                                <?php if ($version['reviewed_at']): ?> · <?= e($version['reviewed_at']) ?> UTC<?php endif; ?>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <?php if ($rollbackVersions):
+                        form('sku_rollback'); echo field('product', $product['id']), field('revision', $product['latest_id']); ?>
+                        <label>已发布历史版本<select name="origin" required>
+                            <option value="">请选择</option>
+                            <?php foreach ($rollbackVersions as $version): ?>
+                                <option value="<?= e($version['id']) ?>">#<?= e($version['id']) ?> · <?= e($version['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                        <button class="secondary">生成回滚草稿</button></form>
+                    <?php endif; ?>
+                </details>
+            <?php endif; ?>
             <?php foreach ($warehouses as $warehouse):
                 $balance = $balances[$product['id']][$warehouse['id']] ?? ['stock' => 0, 'reserved' => 0];
                 form('sku_stock');
@@ -127,9 +178,9 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
             if ($batches || $product['status'] === 'active') {
                 require __DIR__ . '/preorder_catalog.php';
             } ?>
-            <?php if ($product['status'] === 'active' || $product['review_state'] === 'pending'):
+            <?php if ($product['status'] === 'active'):
                 form('sku_unlist'); echo field('product', $product['id']); ?>
-                <button class="secondary"><?= $product['status'] === 'active' ? '立即下架' : '撤回待审版本' ?></button></form>
+                <button class="secondary">立即下架</button></form>
             <?php endif; ?>
         </details>
     <?php endforeach; ?>

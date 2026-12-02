@@ -33,7 +33,7 @@ trait CatalogOperations
     public function submitSku(
         int $merchant, int $product, string $sku, string $name, int $price, int $stock,
         int $category, string $family, string $color, string $size, bool $delivery, bool $pickup, int $baseRevision = 0,
-        ?int $memberPrice = null, ?array $media = null, ?array $attributes = null,
+        ?int $memberPrice = null, ?array $media = null, ?array $attributes = null, bool $draft = false, int $origin = 0,
     ): int {
         $sku = trim($sku);
         $name = trim($name);
@@ -49,24 +49,26 @@ trait CatalogOperations
         }
         try {
             return $this->transaction(function () use ($merchant, $product, $sku, $name, $price, $stock, $category,
-                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice, $media, $attributes): int {
+                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice, $media, $attributes, $draft, $origin): int {
                 $shop = $this->lockMerchantCatalog($merchant);
                 if ($media !== null) {
                     $this->requireOwnedMedia($shop, $media);
                 }
                 $this->lockAttributeCategory($category);
+                $live = null;
+                $latest = null;
                 if ($product) {
-                    $current = $this->one('SELECT sku FROM products WHERE id=? AND shop_id=? FOR UPDATE', [$product, $shop]);
+                    $current = $this->one('SELECT sku,release_id FROM products WHERE id=? AND shop_id=? FOR UPDATE', [$product, $shop]);
                     if (!$current || $current['sku'] !== $sku) {
                         throw new RuleViolation('商品不存在或 SKU 已锁定。');
                     }
-                    $latest = $this->one('SELECT id FROM product_releases WHERE product_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE', [$product]);
+                    $latest = $this->one('SELECT id,state,draft_origin_id FROM product_releases WHERE product_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE', [$product]);
                     if ($baseRevision !== (int) ($latest['id'] ?? 0)) {
                         throw new RuleViolation('商品已有更新版本，请刷新后再提交。');
                     }
-                    $withdrawn = $this->query("UPDATE product_releases SET state='withdrawn' WHERE pending_product_id=?", [$product]);
-                    if ($withdrawn->rowCount()) {
-                        $this->audit($merchant, 'catalog.release_withdrawn', $baseRevision, ['product_id' => $product]);
+                    $live = $current['release_id'];
+                    if (!$draft) {
+                        $this->withdrawPendingSku($merchant, $product);
                     }
                 } else {
                     if ($baseRevision !== 0) {
@@ -79,20 +81,28 @@ trait CatalogOperations
                 }
                 $familyRow = $this->one('SELECT id FROM product_families WHERE shop_id=? AND name=? FOR SHARE', [$shop, $family]);
                 $familyId = $familyRow['id'] ?? $this->insert('INSERT INTO product_families (shop_id,name) VALUES (?,?)', [$shop, $family]);
+                if ($origin && (!$draft || !$this->one("SELECT id FROM product_releases WHERE id=? AND product_id=?
+                    AND family_id=? AND category_id=? AND state IN ('approved','legacy')", [$origin, $product, $familyId, $category]))) {
+                    throw new RuleViolation('只能从本商品已发布且分类完整的版本生成回滚草稿。');
+                }
+                $rollbackOrigin = $origin ?: (($latest['state'] ?? null) === 'approved' ? null : ($latest['draft_origin_id'] ?? null));
                 $id = $this->insert("INSERT INTO product_releases
-                    (product_id,family_id,category_id,name,price,color,size,delivery,pickup,state,submitted_by,member_price)
-                    VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)",
-                    [$product, $familyId, $category, $name, $price, $color, $size, (int) $delivery, (int) $pickup, $merchant, $memberPrice]);
-                $this->saveReleaseAttributes($id, (int) $familyId, $category, $baseRevision, $attributes);
-                if ($media === null && $baseRevision) {
+                    (product_id,family_id,category_id,name,price,color,size,delivery,pickup,state,submitted_by,member_price,review_base_id,draft_origin_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [$product, $familyId, $category, $name, $price, $color, $size, (int) $delivery, (int) $pickup,
+                        $draft ? 'draft' : 'pending', $merchant, $memberPrice, $draft ? null : $live, $rollbackOrigin]);
+                $this->saveReleaseAttributes($id, (int) $familyId, $category, $baseRevision, $attributes, $draft, $origin);
+                $mediaSource = $origin ?: $baseRevision;
+                if ($media === null && $mediaSource) {
                     $this->query('INSERT INTO product_release_media (release_id,position,media_id)
-                        SELECT ?,position,media_id FROM product_release_media WHERE release_id=?', [$id, $baseRevision]);
+                        SELECT ?,position,media_id FROM product_release_media WHERE release_id=?', [$id, $mediaSource]);
                 }
                 foreach (array_values($media ?? []) as $position => $mediaId) {
                     $this->query('INSERT INTO product_release_media (release_id,position,media_id) VALUES (?,?,?)',
                         [$id, $position + 1, $mediaId]);
                 }
-                $this->audit($merchant, 'catalog.release_submitted', $id, ['product_id' => $product]);
+                $this->audit($merchant, $draft ? 'catalog.draft_saved' : 'catalog.release_submitted', $id,
+                    ['product_id' => $product, 'based_on' => $draft ? $baseRevision : $live, 'rollback_origin' => $rollbackOrigin]);
                 return $id;
             });
         } catch (PDOException $error) {
@@ -103,14 +113,10 @@ trait CatalogOperations
         }
     }
 
-    public function reviewSku(int $admin, int $release, bool $approve, string $reason = ''): int
+    public function reviewSku(int $admin, int $release, bool $approve, string $reason = '', array $fields = [], bool $needsChanges = false): int
     {
         $this->actor($admin, 'admin');
-        $reason = trim($reason);
-        if (strlen($reason) > 250 || (!$approve && $reason === '')) {
-            throw new RuleViolation('请填写审核处理依据。');
-        }
-        return $this->transaction(function () use ($admin, $release, $approve, $reason): int {
+        return $this->transaction(function () use ($admin, $release, $approve, $reason, $fields, $needsChanges): int {
             $identity = $this->one('SELECT p.shop_id,r.product_id FROM product_releases r
                 JOIN products p ON p.id=r.product_id WHERE r.id=?', [$release]);
             if (!$identity) {
@@ -119,15 +125,22 @@ trait CatalogOperations
             $product = (int) $identity['product_id'];
             $this->one('SELECT id FROM shops WHERE id=? FOR UPDATE', [$identity['shop_id']]);
             $proposal = $this->one('SELECT * FROM product_releases WHERE id=? FOR UPDATE', [$release]);
-            $decision = $approve ? 'approved' : 'rejected';
-            if ($proposal['state'] === $decision && $proposal['review_reason'] === $reason) {
+            $decision = $approve ? 'approved' : ($needsChanges ? 'needs_changes' : 'rejected');
+            if ($this->sameReviewDecision($proposal, $admin, $decision, $reason, $fields)) {
                 return $product;
             }
             if ($proposal['state'] !== 'pending') {
-                throw new RuleViolation('此版本已处理，请刷新审核列表。');
+                throw new RuleViolation('此版本目前为' . self::CATALOG_RELEASE_STATES[$proposal['state']] . '，请刷新审核列表。');
+            }
+            $comparison = $this->compareSkuReviewVersion($this->skuReviewVersion($release), $proposal['review_base_id']);
+            [$reason, $fields] = $this->validatedReviewNotes($decision, $reason, $fields,
+                array_column($comparison['after'] + $comparison['before'], 'label', 'key'));
+            $current = $this->one('SELECT release_id FROM products WHERE id=? FOR UPDATE', [$product]);
+            if ($current['release_id'] !== $proposal['review_base_id']) {
+                throw new RuleViolation('在售版本已变化，请由商家重新提交。');
             }
             if ($approve) {
-                $this->approveReleaseAttributes($release, $proposal);
+                $this->checkReleaseAttributes($release, $proposal, true);
                 $duplicate = $this->one("SELECT p.id FROM product_releases r JOIN products p ON p.release_id=r.id
                     WHERE r.family_id=? AND r.color=? AND r.size=? AND p.status='active' AND p.id<>? FOR SHARE",
                     [$proposal['family_id'], $proposal['color'], $proposal['size'], $product]);
@@ -137,9 +150,11 @@ trait CatalogOperations
                 $this->query("UPDATE products SET release_id=?,name=?,price=?,status='active' WHERE id=?",
                     [$release, $proposal['name'], $proposal['price'], $product]);
             }
-            $this->query('UPDATE product_releases SET state=?,review_reason=?,reviewed_by=?,reviewed_at=UTC_TIMESTAMP() WHERE id=?',
-                [$decision, $reason, $admin, $release]);
-            $this->audit($admin, 'catalog.release_reviewed', $release, ['product_id' => $product, 'decision' => $decision]);
+            $this->query('UPDATE product_releases SET state=?,review_reason=?,review_fields=?,reviewed_by=?,reviewed_at=UTC_TIMESTAMP() WHERE id=?',
+                [$decision, $reason, json_encode($fields, JSON_THROW_ON_ERROR), $admin, $release]);
+            $this->audit($admin, 'catalog.release_reviewed', $release, ['product_id' => $product, 'decision' => $decision,
+                'based_on' => $proposal['review_base_id'], 'changed_fields' => $this->changedCatalogReviewFields($comparison['before'], $comparison['after']),
+                'fields' => $fields]);
             return $product;
         });
     }
@@ -152,11 +167,7 @@ trait CatalogOperations
             if (!$current) {
                 throw new RuleViolation('商品不存在。');
             }
-            $pending = $this->one('SELECT id FROM product_releases WHERE pending_product_id=? FOR UPDATE', [$product]);
-            if ($pending) {
-                $this->query("UPDATE product_releases SET state='withdrawn' WHERE id=?", [$pending['id']]);
-                $this->audit($merchant, 'catalog.release_withdrawn', (int) $pending['id'], ['product_id' => $product]);
-            }
+            $this->withdrawPendingSku($merchant, $product);
             if ($current['status'] !== 'archived') {
                 $this->query("UPDATE products SET status='archived' WHERE id=?", [$product]);
                 $this->audit($merchant, 'catalog.sku_unlisted', $product, ['release_id' => $current['release_id']]);
@@ -178,11 +189,17 @@ trait CatalogOperations
     {
         $actor = $this->shopActor($merchant, 'catalog');
         return $this->rows("SELECT p.*, r.id AS latest_id,r.name AS proposed_name,r.price AS proposed_price,
-            r.category_id,r.color,r.size,r.delivery,r.pickup,r.member_price,r.state AS review_state,r.review_reason,f.name AS family_name
+            r.category_id,r.color,r.size,r.delivery,r.pickup,r.member_price,r.state AS review_state,r.review_reason,
+            r.draft_origin_id,f.name AS family_name,pending.id AS pending_release,review.id AS decided_release,
+            review.state AS decision_state,review.review_reason AS decision_reason,review.review_fields AS decision_fields
             FROM products p LEFT JOIN product_releases r ON r.id=(
                 SELECT id FROM product_releases WHERE product_id=p.id ORDER BY id DESC LIMIT 1
             )
-            LEFT JOIN product_families f ON f.id=r.family_id WHERE p.shop_id=? ORDER BY p.id DESC LIMIT 100", [$actor['shop_id']]);
+            LEFT JOIN product_families f ON f.id=r.family_id
+            LEFT JOIN product_releases pending ON pending.pending_product_id=p.id
+            LEFT JOIN product_releases review ON review.id=(
+                SELECT id FROM product_releases WHERE product_id=p.id AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC,id DESC LIMIT 1
+            ) WHERE p.shop_id=? ORDER BY p.id DESC LIMIT 100", [$actor['shop_id']]);
     }
 
     public function catalog(string $search = '', ?int $category = null, string $channel = '', string $sort = '', array $filters = []): array

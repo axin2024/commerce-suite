@@ -27,18 +27,22 @@ $pending = $app->rows("SELECT r.*,p.sku,p.release_id,s.name AS shop_name,c.name 
                 <p class="muted">待审版本 #<?= e($proposal['id']) ?>
                     <?php if ($proposal['release_id']): ?> · 在售记录版本 #<?= e($proposal['release_id']) ?><?php endif; ?>
                 </p>
-                <?php $attributeDetails = $app->catalogAttributeDetails((int) $proposal['id'], (int) $proposal['category_id']);
-                    require __DIR__ . '/catalog_attribute_details.php'; ?>
-                <?php foreach ($app->releaseMedia((int) $proposal['id']) as $asset): ?>
-                    <img class="storefront-review-thumbnail" src="<?= e(storefrontMediaUrl((int) $asset['id'], true)) ?>" alt="<?= e($asset['alt']) ?>" width="90" height="70" loading="lazy">
-                <?php endforeach; ?>
             </div>
-            <?php form('sku_review'); echo field('release', $proposal['id']); ?>
-            <label>处理依据<input name="reason" maxlength="250" placeholder="拒绝时必填"></label>
+            <?php
+            $comparison = $app->skuReviewComparison($id, (int) $proposal['id'], true);
+            if (!$comparison): ?>
+                <p role="status">该版本的审核状态已变化，请刷新列表。</p>
+            <?php else:
+            form('sku_review'); echo field('release', $proposal['id']);
+            $canReview = true;
+            require __DIR__ . '/catalog_review_comparison.php'; ?>
+            <label>处理依据<input name="reason" maxlength="250" placeholder="可填写总评或指出需修正的字段"></label>
             <div class="inline">
                 <button name="decision" value="approve">通过并发布</button>
                 <button class="secondary" name="decision" value="reject">拒绝</button>
+                <button class="secondary" name="decision" value="supplement">要求补件</button>
             </div></form>
+            <?php endif; ?>
         </div>
     <?php endforeach; ?>
 </section>

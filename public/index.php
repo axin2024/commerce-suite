@@ -90,6 +90,15 @@ function storefrontFormSections(): array
     return $sections;
 }
 
+function catalogReviewFields(): array
+{
+    $fields = $_POST['review_fields'] ?? [];
+    if (!is_array($fields)) {
+        throw new RuleViolation('提交的字段审核意见格式无效。');
+    }
+    return $fields;
+}
+
 function procurementAllocationAmounts(): array
 {
     $lines = $_POST['lines'] ?? [];
@@ -796,12 +805,18 @@ try {
                     $next = 'storefront_manage';
                     $app->submitStorefront($id, number('revision'));
                     break;
+                case 'storefront_withdraw':
+                    $next = 'storefront_manage';
+                    $app->withdrawStorefrontReview($id, number('revision'));
+                    break;
                 case 'storefront_review':
+                    $nextFragment = 'storefront-review';
                     $decision = input('decision');
-                    if (!in_array($decision, ['approve', 'reject'], true)) {
+                    if (!in_array($decision, ['approve', 'reject', 'supplement'], true)) {
                         throw new RuleViolation('店面审核操作无效。');
                     }
-                    $app->reviewStorefront($id, number('revision'), $decision === 'approve', input('reason'));
+                    $app->reviewStorefront($id, number('revision'), $decision === 'approve', input('reason'),
+                        catalogReviewFields(), $decision === 'supplement');
                     break;
                 case 'sku_submit':
                     $categoryId = number('category');
@@ -811,11 +826,32 @@ try {
                         throw new RuleViolation('提交的商品属性格式无效。');
                     }
                     $attributeInput = $attributeSets[$categoryId] ?? ['template' => 0];
-                    $app->submitSku($id, $skuProduct, input('sku'), input('name'), cents(),
+                    $draft = input('stage') === 'draft';
+                    $savedRelease = $app->submitSku($id, $skuProduct, input('sku'), input('name'), cents(),
                         number('stock', 0, 1_000_000_000), $categoryId, input('family'), input('color'), input('size'),
                         input('delivery') === '1', input('pickup') === '1', number('revision', 0),
                         input('member_price') === '' ? null : cents('member_price'),
-                        isset($_POST['gallery']) ? storefrontIds($_POST['gallery'], 6) : null, $attributeInput);
+                        isset($_POST['gallery']) ? storefrontIds($_POST['gallery'], 6) : null, $attributeInput, $draft);
+                    if ($draft) {
+                        $nextParams['sku_version'] = $savedRelease;
+                        $nextFragment = 'sku-version-' . $savedRelease;
+                    }
+                    break;
+                case 'sku_submit_draft':
+                    $release = number('release');
+                    $nextParams['sku_version'] = $release;
+                    $nextFragment = 'sku-version-' . $release;
+                    $app->submitSkuDraft($id, number('product'), $release);
+                    break;
+                case 'sku_withdraw_review':
+                    $nextFragment = 'products';
+                    $app->withdrawSkuReview($id, number('product'), number('release'));
+                    break;
+                case 'sku_rollback':
+                    $nextFragment = 'products';
+                    $savedRelease = $app->prepareSkuRollback($id, number('product'), number('revision'), number('origin'));
+                    $nextParams['sku_version'] = $savedRelease;
+                    $nextFragment = 'sku-version-' . $savedRelease;
                     break;
                 case 'sku_stock':
                     $app->adjustStock($id, number('product'), number('stock', 0, 1_000_000_000), number('version', 0),
@@ -929,11 +965,13 @@ try {
                     $app->setPromotionEnabled($id, number('promotion'), $enabled === '1');
                     break;
                 case 'sku_review':
+                    $nextFragment = 'catalog-review';
                     $decision = input('decision');
-                    if (!in_array($decision, ['approve', 'reject'], true)) {
+                    if (!in_array($decision, ['approve', 'reject', 'supplement'], true)) {
                         throw new RuleViolation('商品审核操作无效。');
                     }
-                    $app->reviewSku($id, number('release'), $decision === 'approve', input('reason'));
+                    $app->reviewSku($id, number('release'), $decision === 'approve', input('reason'),
+                        catalogReviewFields(), $decision === 'supplement');
                     break;
                 case 'pickup_prepare':
                     $app->preparePickup($id, number('merchant_order'), number('pickup_location'));

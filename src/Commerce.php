@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CatalogOperations.php';
+require_once __DIR__ . '/CatalogReview.php';
 require_once __DIR__ . '/CatalogAttributes.php';
 require_once __DIR__ . '/StorefrontOperations.php';
 require_once __DIR__ . '/ProcurementOperations.php';
@@ -53,6 +54,7 @@ final class DeliveryAddressViolation extends RuleViolation
 final class Commerce
 {
     use CatalogOperations;
+    use CatalogReview;
     use CatalogAttributes;
     use StorefrontOperations;
     use MarketVenues;

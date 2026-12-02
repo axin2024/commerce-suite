@@ -23,7 +23,7 @@ $attentionCount = $role === 'finance' ? $app->rows("SELECT COUNT(*) AS total FRO
 <?php if ($role === 'admin'): ?><p><a href="/?page=venues">会场编排与排期</a> · <a href="/?page=funnel">会场经营漏斗</a></p><?php endif; ?>
 <div class="tabs">
     <a href="#shops">店铺管理</a><a href="#ledger">结算分录</a><a href="/?page=settlements">结算单</a>
-    <?php if ($role === 'admin'): ?><a href="#catalog-review">商品审核</a><a href="#marketing">会员与营销</a><?php endif; ?>
+    <?php if ($role === 'admin'): ?><a href="#catalog-review">商品审核</a><a href="#storefront-review">店面审核</a><a href="#marketing">会员与营销</a><?php endif; ?>
     <a href="#receipts">支付回执</a>
     <?php if ($role === 'finance'): ?><a href="#freight">平台承担退运费</a><?php endif; ?>
     <?php if ($role === 'finance'): ?><a href="#return-refunds">退货退款回执</a><?php endif; ?>

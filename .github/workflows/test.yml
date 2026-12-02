@@ -92,6 +92,7 @@ jobs:
           done
           python3 tests/public_catalog_web.py
           python3 tests/catalog_attributes_web.py
+          python3 tests/catalog_review_web.py
           python3 tests/direct_checkout_web.py
           python3 tests/buyer_favorites_web.py
           php tests/buyer_order_history.php

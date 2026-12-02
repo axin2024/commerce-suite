@@ -7,7 +7,7 @@ $live = $records['live'];
 $assets = $app->merchantStorefrontMedia($actor);
 $products = $app->merchantCatalog($actor);
 $sections = $draft ? json_decode($draft['sections'], true, 512, JSON_THROW_ON_ERROR) : [];
-$labels = ['draft' => '草稿', 'pending' => '待审核', 'approved' => '已通过', 'rejected' => '已拒绝', 'withdrawn' => '已撤回'];
+$labels = Commerce::CATALOG_RELEASE_STATES;
 ?>
 <div class="heading"><h1>店面管理</h1><a href="/?page=merchant">返回商家中心</a></div>
 <?php if ($live): ?><p>在售店面 <a href="<?= e(storefrontUrl($live['slug'])) ?>">/s/<?= e($live['slug']) ?></a> · 版本 #<?= e($live['revision_id']) ?></p><?php endif; ?>
@@ -22,7 +22,16 @@ $labels = ['draft' => '草稿', 'pending' => '待审核', 'approved' => '已通�
     <section class="panel" id="storefront-editor" aria-labelledby="storefront-editor-title">
         <h2 id="storefront-editor-title">店面内容</h2>
         <?php if ($draft): ?>
-            <p>当前版本 #<?= e($draft['id']) ?> · <?= e($labels[$draft['state']]) ?><?= $draft['review_reason'] ? ' · ' . e($draft['review_reason']) : '' ?></p>
+            <p>当前版本 #<?= e($draft['id']) ?> · <?= e($labels[$draft['state']]) ?></p>
+            <?php if ($records['pending']):
+                form('storefront_withdraw'); echo field('revision', $records['pending']['id']); ?>
+                <p>待审版本 #<?= e($records['pending']['id']) ?> <button class="secondary">撤回待审版本</button></p></form>
+            <?php endif; ?>
+            <?php if (in_array($records['review']['state'] ?? '', ['rejected', 'needs_changes'], true)):
+                $decision = $records['review'];
+                $noteLabels = Commerce::storefrontReviewNoteLabels();
+                require __DIR__ . '/catalog_review_notes.php';
+            endif; ?>
             <div class="inline">
                 <a href="/?page=storefront_manage&amp;preview=1">预览该版本</a>
                 <?php if ($draft['state'] === 'draft'): form('storefront_submit'); echo field('revision', $draft['id']); ?>
