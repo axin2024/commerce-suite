@@ -65,13 +65,20 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
                 <?php for ($position = 0; $position < 6; $position++): ?>
                     <label>图片 <?= $position + 1 ?><select name="gallery[]"><option value="">空</option>
                         <?php foreach ($galleryAssets as $option): ?>
-                            <option value="<?= e($option['id']) ?>"<?= (string) $option['id'] === (string) ($selectedMedia[$position] ?? '') ? ' selected' : '' ?>><?= e($option['alt']) ?> · #<?= e($option['id']) ?></option>
+                            <?php $selected = (string) $option['id'] === (string) ($selectedMedia[$position] ?? ''); ?>
+                            <?php if ($selected || $option['withdrawn_at'] === null): ?>
+                                <option value="<?= e($option['id']) ?>"<?= $selected ? ' selected' : '' ?>><?= e($option['alt']) ?> · #<?= e($option['id']) ?><?= $option['withdrawn_at'] ? ' · 已撤回' : '' ?></option>
+                            <?php endif; ?>
                         <?php endforeach; ?>
                     </select></label>
                 <?php endfor; ?>
             </div>
         </details>
     <?php endif; ?>
+    <?php
+    $detailRows = $values['detail_blocks'] ?? (!empty($product['latest_id']) ? $app->releaseDetailBlocks((int) $product['latest_id']) : []);
+    require __DIR__ . '/product_detail_editor.php';
+    ?>
     <div class="inline">
         <button>提交发布审核</button>
         <button class="secondary" name="stage" value="draft">保存草稿并预览</button>
@@ -132,6 +139,13 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
                 $canReview = false; ?>
                 <details<?= $selectedVersion === $product['latest_id'] ? ' open' : '' ?>>
                     <summary>预览草稿差异</summary>
+                    <?php $detailBlocks = $app->releaseDetailBlocks((int) $product['latest_id']); ?>
+                    <?php if ($detailBlocks): ?>
+                        <section class="panel" aria-label="图文详情预览">
+                            <h3>图文详情预览</h3>
+                            <?php $previewDetailMedia = true; $enableDetailZoom = false; require __DIR__ . '/product_detail_blocks.php'; ?>
+                        </section>
+                    <?php endif; ?>
                     <?php require __DIR__ . '/catalog_review_comparison.php'; ?>
                     <?php form('sku_submit_draft'); echo field('product', $product['id']), field('release', $product['latest_id']); ?>
                     <button>提交已保存草稿</button></form>
@@ -195,3 +209,5 @@ $skuForm = static function (?array $product) use ($app, $categories, $galleryAss
     <?php endforeach; ?>
     <script src="/catalog-attributes.js" defer></script>
 <?php endif; ?>
+<script src="/product-detail-editor.js" defer></script>
+<script src="/product-detail-media.js" defer></script>

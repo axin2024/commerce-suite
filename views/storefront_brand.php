@@ -9,7 +9,9 @@ $featured = $app->storefrontSectionProducts((int) $storefront['shop_id'], $brand
         <?php if (empty($preview)): ?><a class="button" href="#store-catalog">全部商品</a><?php endif; ?>
     </div>
     <?php if ($storefront['cover_id']): ?><div class="hero-picture">
-        <img src="<?= e(storefrontMediaUrl((int) $storefront['cover_id'], !empty($preview))) ?>" alt="<?= e($storefront['cover_alt']) ?>" width="960" height="640" fetchpriority="high">
+        <?php if ($storefront['cover_withdrawn_at'] === null): ?>
+            <img src="<?= e(storefrontMediaUrl((int) $storefront['cover_id'], !empty($preview))) ?>" alt="<?= e($storefront['cover_alt']) ?>" width="960" height="640" fetchpriority="high">
+        <?php else: ?><span class="product-picture-fallback"><?= e($storefront['cover_alt']) ?>（图片已撤回）</span><?php endif; ?>
     </div><?php endif; ?>
 </section>
 <?php foreach ($brandSections as $section):

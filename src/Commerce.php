@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/CatalogOperations.php';
 require_once __DIR__ . '/CatalogReview.php';
+require_once __DIR__ . '/ProductDetailContent.php';
 require_once __DIR__ . '/CatalogAttributes.php';
 require_once __DIR__ . '/StorefrontOperations.php';
 require_once __DIR__ . '/ProcurementOperations.php';
@@ -55,6 +56,7 @@ final class Commerce
 {
     use CatalogOperations;
     use CatalogReview;
+    use ProductDetailContent;
     use CatalogAttributes;
     use StorefrontOperations;
     use MarketVenues;
@@ -455,7 +457,7 @@ final class Commerce
             FROM cart_lines c JOIN products p ON p.id=c.product_id JOIN shops s ON s.id=p.shop_id
             LEFT JOIN product_releases r ON r.id=p.release_id
             LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
-            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id AND media.withdrawn_at IS NULL
             LEFT JOIN preorder_batches b ON b.id=c.preorder_batch_id
             WHERE c.buyer_id=? ORDER BY c.product_id,c.fulfillment_preference", [$buyer]);
         foreach ($lines as &$line) {
@@ -478,7 +480,7 @@ final class Commerce
             (p.status='active' AND s.status='active' AND r.id IS NOT NULL) AS on_sale
             FROM products p JOIN shops s ON s.id=p.shop_id LEFT JOIN product_releases r ON r.id=p.release_id
             LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
-            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id AND media.withdrawn_at IS NULL
             WHERE p.id IN ($placeholders)", $products);
         $bySku = array_column($skus, null, 'product_id');
         $lines = [];

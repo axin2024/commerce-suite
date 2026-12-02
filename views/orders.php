@@ -165,6 +165,7 @@ foreach ($orders as $order) {
                     <?php endif; ?>
                 <?php endif; ?>
                 <?php foreach ($app->rows('SELECT i.*,r.color,r.size,attributes.release_id AS attribute_release,
+                    EXISTS (SELECT 1 FROM product_release_details d WHERE d.release_id=i.product_release_id) AS has_detail_snapshot,
                     b.code AS preorder_code,b.expected_on,b.received_at,op.state AS preorder_allocation,
                     (SELECT COALESCE(SUM(' . Commerce::OPEN_RETURN_QUANTITY . '),0) FROM refunds r WHERE r.item_id=i.id) AS pending_qty
                     ,(SELECT COUNT(*) FROM sale_exchanges x WHERE x.item_id=i.id AND x.state NOT IN (\'cancelled\',\'rejected\')) AS exchange_qty
@@ -186,6 +187,21 @@ foreach ($orders as $order) {
                                         <?php require __DIR__ . '/catalog_attribute_details.php'; ?>
                                     </details>
                                 <?php endif; ?>
+                            <?php endif; ?>
+                            <?php if ($item['has_detail_snapshot']): ?>
+                                <details><summary>下单时的图文说明</summary>
+                                    <p class="muted">商品版本 #<?= e($item['product_release_id']) ?></p>
+                                    <ol class="product-detail-blocks">
+                                        <?php foreach ($app->releaseDetailBlocks((int) $item['product_release_id']) as $block): ?>
+                                            <li>
+                                                <?php if ($block['media_id'] !== null): ?>
+                                                    <span><?= e($block['alt']) ?> · 素材 #<?= e($block['media_id']) ?></span>
+                                                <?php endif; ?>
+                                                <?php if ($block['description'] !== ''): ?><p class="product-detail-description"><?= e($block['description']) ?></p><?php endif; ?>
+                                            </li>
+                                        <?php endforeach; ?>
+                                    </ol>
+                                </details>
                             <?php endif; ?>
                             <?php if ($item['preorder_code']): ?>
                                 <div class="muted">预售 <?= e($item['preorder_code']) ?> ·

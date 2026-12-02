@@ -13,6 +13,7 @@
     $p = $catalogProduct;
     $photo = catalogDemoPhoto($p);
     $gallery = $app->releaseMedia((int) $p['release_id']);
+    $detailBlocks = $app->releaseDetailBlocks((int) $p['release_id']);
     $available = max(0, (int) $p['stock'] - (int) $p['reserved']);
     $variants = $p['family_id'] === null ? [] : $app->catalogVariants((int) $p['shop_id'], (int) $p['family_id']);
     $channelFilter = '';
@@ -22,17 +23,15 @@
         <div>
         <div class="product-detail-media">
             <?php if ($gallery): $cover = $gallery[0]; ?>
-                <img src="<?= e(storefrontMediaUrl((int) $cover['id'])) ?>" width="<?= e($cover['width']) ?>" height="<?= e($cover['height']) ?>" alt="<?= e($cover['alt']) ?>" fetchpriority="high">
+                <?php renderProductPicture($cover, zoom: true, priority: true); ?>
             <?php elseif ($photo): ?>
                 <img src="/images/<?= e($photo) ?>-720.webp" width="720" height="540" alt="<?= e($p['name']) ?>" fetchpriority="high">
             <?php else: ?>
                 <span><?= e($p['category_name'] ?: '商品') ?></span>
             <?php endif; ?>
         </div>
-        <?php if (count($gallery) > 1): ?><ul class="storefront-assets" aria-label="商品图库">
-            <?php foreach ($gallery as $asset): ?><li><a href="<?= e(storefrontMediaUrl((int) $asset['id'])) ?>">
-                <img src="<?= e(storefrontMediaUrl((int) $asset['id'])) ?>" width="120" height="90" alt="<?= e($asset['alt']) ?>" loading="lazy">
-            </a></li><?php endforeach; ?>
+        <?php if (count($gallery) > 1): ?><ul class="storefront-assets product-spec-images" aria-label="商品图库">
+            <?php foreach ($gallery as $asset): ?><li><?php renderProductPicture($asset, zoom: true); ?></li><?php endforeach; ?>
         </ul><?php endif; ?>
         </div>
         <div class="product-detail-info">
@@ -81,4 +80,18 @@
             <?php endif; ?>
         </div>
     </section>
+    <?php if ($detailBlocks): ?>
+        <section class="panel product-editorial-detail" aria-labelledby="product-editorial-title">
+            <h2 id="product-editorial-title">图文详情</h2>
+            <?php $previewDetailMedia = false; $enableDetailZoom = true; require __DIR__ . '/product_detail_blocks.php'; ?>
+        </section>
+    <?php endif; ?>
+    <?php if ($gallery || $detailBlocks): ?>
+        <dialog class="product-image-zoom" aria-label="查看商品图片" data-product-zoom-dialog>
+            <form method="dialog"><button class="secondary" autofocus>关闭大图</button></form>
+            <img alt="" hidden>
+            <p class="product-picture-fallback" data-media-fallback hidden></p>
+        </dialog>
+        <script src="/product-detail-media.js" defer></script>
+    <?php endif; ?>
 <?php endif; ?>

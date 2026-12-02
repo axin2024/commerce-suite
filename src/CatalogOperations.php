@@ -34,6 +34,7 @@ trait CatalogOperations
         int $merchant, int $product, string $sku, string $name, int $price, int $stock,
         int $category, string $family, string $color, string $size, bool $delivery, bool $pickup, int $baseRevision = 0,
         ?int $memberPrice = null, ?array $media = null, ?array $attributes = null, bool $draft = false, int $origin = 0,
+        ?array $detailBlocks = null,
     ): int {
         $sku = trim($sku);
         $name = trim($name);
@@ -49,11 +50,8 @@ trait CatalogOperations
         }
         try {
             return $this->transaction(function () use ($merchant, $product, $sku, $name, $price, $stock, $category,
-                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice, $media, $attributes, $draft, $origin): int {
+                $family, $color, $size, $delivery, $pickup, $baseRevision, $memberPrice, $media, $attributes, $draft, $origin, $detailBlocks): int {
                 $shop = $this->lockMerchantCatalog($merchant);
-                if ($media !== null) {
-                    $this->requireOwnedMedia($shop, $media);
-                }
                 $this->lockAttributeCategory($category);
                 $live = null;
                 $latest = null;
@@ -93,9 +91,13 @@ trait CatalogOperations
                         $draft ? 'draft' : 'pending', $merchant, $memberPrice, $draft ? null : $live, $rollbackOrigin]);
                 $this->saveReleaseAttributes($id, (int) $familyId, $category, $baseRevision, $attributes, $draft, $origin);
                 $mediaSource = $origin ?: $baseRevision;
+                $this->saveReleaseDetailBlocks($id, $shop, $mediaSource, $detailBlocks);
                 if ($media === null && $mediaSource) {
                     $this->query('INSERT INTO product_release_media (release_id,position,media_id)
                         SELECT ?,position,media_id FROM product_release_media WHERE release_id=?', [$id, $mediaSource]);
+                }
+                if ($media !== null) {
+                    $this->requireOwnedMedia($shop, $media, $mediaSource ? array_column($this->releaseMedia($mediaSource), 'id') : []);
                 }
                 foreach (array_values($media ?? []) as $position => $mediaId) {
                     $this->query('INSERT INTO product_release_media (release_id,position,media_id) VALUES (?,?,?)',
@@ -474,6 +476,6 @@ trait CatalogOperations
             LEFT JOIN product_families f ON f.id=r.family_id
             LEFT JOIN storefront_live sl ON sl.shop_id=p.shop_id LEFT JOIN storefront_revisions sr ON sr.id=sl.revision_id
             LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
-            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id";
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id AND media.withdrawn_at IS NULL";
     }
 }

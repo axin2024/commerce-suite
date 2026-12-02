@@ -19,10 +19,10 @@
                     <th scope="row"><?= e($row['label']) ?><?php if ($changed): ?><small> · 有变化</small><?php endif; ?></th>
                     <?php foreach ([$before, $after] as $cell): ?>
                         <td>
-                            <?php if (isset($cell['media'])): $asset = $cell['media']; ?>
+                            <?php if (isset($cell['media']) && $cell['media']['withdrawn_at'] === null): $asset = $cell['media']; ?>
                                 <img class="storefront-review-thumbnail" src="<?= e(storefrontMediaUrl((int) $asset['id'], true)) ?>"
                                     alt="<?= e($asset['alt']) ?>" width="90" height="70" loading="lazy">
-                            <?php endif; ?>
+                            <?php elseif (isset($cell['media'])): ?><span class="muted">图片已撤回</span><br><?php endif; ?>
                             <?= nl2br(e(($cell['value'] ?? '') === '' || !isset($cell['value']) ? '—' : $cell['value'])) ?>
                         </td>
                     <?php endforeach; ?>

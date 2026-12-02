@@ -5,6 +5,7 @@ $records = $app->merchantStorefront($actor);
 $draft = $records['draft'];
 $live = $records['live'];
 $assets = $app->merchantStorefrontMedia($actor);
+$assetsById = array_column($assets, null, 'id');
 $products = $app->merchantCatalog($actor);
 $sections = $draft ? json_decode($draft['sections'], true, 512, JSON_THROW_ON_ERROR) : [];
 $labels = Commerce::CATALOG_RELEASE_STATES;
@@ -13,7 +14,8 @@ $labels = Commerce::CATALOG_RELEASE_STATES;
 <?php if ($live): ?><p>在售店面 <a href="<?= e(storefrontUrl($live['slug'])) ?>">/s/<?= e($live['slug']) ?></a> · 版本 #<?= e($live['revision_id']) ?></p><?php endif; ?>
 <?php if ($draft && ($_GET['preview'] ?? '') === '1'):
     $storefront = $draft;
-    $storefront['cover_alt'] = array_column($assets, 'alt', 'id')[$draft['cover_id']] ?? '';
+    $storefront['cover_alt'] = $assetsById[$draft['cover_id']]['alt'] ?? '';
+    $storefront['cover_withdrawn_at'] = $assetsById[$draft['cover_id']]['withdrawn_at'] ?? null;
     $preview = true; ?>
     <p role="status">店面预览 · 版本 #<?= e($draft['id']) ?> · <?= e($labels[$draft['state']]) ?></p>
     <?php require __DIR__ . '/storefront_brand.php'; ?>
@@ -45,7 +47,10 @@ $labels = Commerce::CATALOG_RELEASE_STATES;
             <label>店面短地址<input name="slug" value="<?= e($draft['slug'] ?? '') ?>" minlength="3" maxlength="48" pattern="[a-z0-9][a-z0-9\-]{1,46}[a-z0-9]" placeholder="north-market" required></label>
             <label>封面图片<select name="cover_id"><option value="">暂不设置封面</option>
                 <?php foreach ($assets as $asset): ?>
-                    <option value="<?= e($asset['id']) ?>"<?= $asset['id'] === ($draft['cover_id'] ?? null) ? ' selected' : '' ?>><?= e($asset['alt']) ?> · #<?= e($asset['id']) ?></option>
+                    <?php $selected = $asset['id'] === ($draft['cover_id'] ?? null); ?>
+                    <?php if ($selected || $asset['withdrawn_at'] === null): ?>
+                        <option value="<?= e($asset['id']) ?>"<?= $selected ? ' selected' : '' ?>><?= e($asset['alt']) ?> · #<?= e($asset['id']) ?><?= $asset['withdrawn_at'] ? ' · 已撤回' : '' ?></option>
+                    <?php endif; ?>
                 <?php endforeach; ?>
             </select></label>
         </div>
@@ -79,10 +84,18 @@ $labels = Commerce::CATALOG_RELEASE_STATES;
             </div>
             <button>上传到素材库</button>
         </form>
-        <?php if ($assets): ?><ul class="storefront-assets">
+        <?php if ($assets): ?>
+        <p class="muted">撤回后，使用这张图片的页面将保留替代说明。</p>
+        <ul class="storefront-assets">
             <?php foreach ($assets as $asset): ?><li>
-                <img src="<?= e(storefrontMediaUrl((int) $asset['id'], true)) ?>" alt="<?= e($asset['alt']) ?>" width="120" height="90" loading="lazy">
-                <span><?= e($asset['alt']) ?> · #<?= e($asset['id']) ?></span>
+                <?php if ($asset['withdrawn_at'] === null): ?>
+                    <img src="<?= e(storefrontMediaUrl((int) $asset['id'], true)) ?>" alt="<?= e($asset['alt']) ?>" width="120" height="90" loading="lazy">
+                <?php endif; ?>
+                <span><?= e($asset['alt']) ?> · #<?= e($asset['id']) ?><?= $asset['withdrawn_at'] ? ' · 已撤回' : '' ?></span>
+                <?php if ($asset['withdrawn_at'] === null):
+                    form('storefront_withdraw_media'); echo field('media', $asset['id']); ?>
+                    <button class="secondary" aria-label="撤回图片 <?= e($asset['alt']) ?>">撤回图片</button></form>
+                <?php endif; ?>
             </li><?php endforeach; ?>
         </ul><?php endif; ?>
     </section>

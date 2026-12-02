@@ -99,6 +99,27 @@ function catalogReviewFields(): array
     return $fields;
 }
 
+function productDetailForm(): ?array
+{
+    if (!isset($_POST['detail_editor'])) {
+        return null;
+    }
+    $rows = $_POST['detail_blocks'] ?? [];
+    if (!is_array($rows) || count($rows) > Commerce::PRODUCT_DETAIL_BLOCKS) {
+        throw new RuleViolation('商品图文详情最多 8 个内容块。');
+    }
+    $blocks = [];
+    foreach ($rows as $row) {
+        if (!is_array($row) || !is_string($row['alt'] ?? null)
+            || !is_string($row['description'] ?? null) || !is_string($row['media_id'] ?? null)) {
+            throw new RuleViolation('图文详情表单无效。');
+        }
+        $media = storefrontIds([$row['media_id']], 1)[0] ?? null;
+        $blocks[] = ['media_id' => $media, 'alt' => $row['alt'], 'description' => $row['description']];
+    }
+    return $blocks;
+}
+
 function procurementAllocationAmounts(): array
 {
     $lines = $_POST['lines'] ?? [];
@@ -795,6 +816,11 @@ try {
                     $content = file_get_contents($photo['tmp_name']);
                     $app->uploadStorefrontMedia($id, $content === false ? '' : $content, input('alt'));
                     break;
+                case 'storefront_withdraw_media':
+                    $next = 'storefront_manage';
+                    $nextFragment = 'storefront-media';
+                    $app->withdrawStorefrontMedia($id, number('media'));
+                    break;
                 case 'storefront_save':
                     $next = 'storefront_manage';
                     $cover = input('cover_id') === '' ? null : number('cover_id');
@@ -827,11 +853,12 @@ try {
                     }
                     $attributeInput = $attributeSets[$categoryId] ?? ['template' => 0];
                     $draft = input('stage') === 'draft';
+                    $detailInput = productDetailForm();
                     $savedRelease = $app->submitSku($id, $skuProduct, input('sku'), input('name'), cents(),
                         number('stock', 0, 1_000_000_000), $categoryId, input('family'), input('color'), input('size'),
                         input('delivery') === '1', input('pickup') === '1', number('revision', 0),
                         input('member_price') === '' ? null : cents('member_price'),
-                        isset($_POST['gallery']) ? storefrontIds($_POST['gallery'], 6) : null, $attributeInput, $draft);
+                        isset($_POST['gallery']) ? storefrontIds($_POST['gallery'], 6) : null, $attributeInput, $draft, detailBlocks: $detailInput);
                     if ($draft) {
                         $nextParams['sku_version'] = $savedRelease;
                         $nextFragment = 'sku-version-' . $savedRelease;
@@ -1099,19 +1126,28 @@ try {
             $_SESSION['notice'] = '操作已保存。';
         } catch (RuleViolation $error) {
             $_SESSION['failure'] = $error->getMessage();
-            if ($error instanceof CatalogAttributeViolation && isset($skuProduct, $attributeInput)) {
+            if (($error instanceof CatalogAttributeViolation || $error instanceof ProductDetailViolation)
+                && isset($skuProduct, $attributeInput)) {
                 $nextFragment = 'products';
                 $retryForm = array_intersect_key($_POST, array_flip(['sku', 'name', 'family', 'stock', 'color', 'size',
                     'price', 'member_price', 'delivery', 'pickup']));
                 $retryForm = array_filter($retryForm, 'is_string');
                 $retryForm['gallery'] = array_filter(array_slice((array) ($_POST['gallery'] ?? []), 0, 6), 'is_string');
+                if (isset($detailInput)) {
+                    $retryForm['detail_blocks'] = array_map(static fn(array $block): array => [
+                        'media_id' => $block['media_id'],
+                        'alt' => preg_match('/^.{0,160}$/usD', $block['alt']) ? $block['alt'] : '',
+                        'description' => preg_match('/^.{0,1200}$/usD', $block['description']) ? $block['description'] : '',
+                    ], $detailInput);
+                }
                 $retryAttributes = [];
                 foreach (['defaults', 'overrides', 'clear_defaults', 'clear_overrides'] as $part) {
                     $retryAttributes[$part] = array_filter(array_slice((array) ($attributeInput[$part] ?? []), 0, 16, true),
                         static fn(mixed $value): bool => is_string($value) && strlen($value) <= 1_200);
                 }
                 $_SESSION['catalog_attribute_retry'] = ['product' => $skuProduct, 'category' => $categoryId,
-                    'field' => $error->field, 'input' => $retryAttributes, 'form' => $retryForm];
+                    'field' => $error instanceof CatalogAttributeViolation ? $error->field : null,
+                    'input' => $retryAttributes, 'form' => $retryForm];
             }
             if (isset($checkoutOptions)) {
                 $_SESSION['checkout_retry'] = ['page' => $next, 'field' => $error instanceof DeliveryAddressViolation ? $error->field : null,

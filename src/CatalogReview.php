@@ -166,6 +166,16 @@ trait CatalogReview
             $rows[$key] = ['key' => $key, 'label' => '商品图片 ' . $position,
                 'value' => '#' . $media['id'] . ' ' . $media['alt'], 'media' => $media];
         }
+        foreach ($this->releaseDetailBlocks((int) $release['id']) as $block) {
+            $position = $block['position'];
+            $key = 'body.' . $position;
+            $text = $block['description'];
+            $rows[$key] = ['key' => $key, 'label' => '商品正文第 ' . $position . ' 项', 'value' => $text];
+            if ($block['media_id'] !== null) {
+                $rows[$key]['media'] = ['id' => $block['media_id'], 'alt' => $block['alt'], 'withdrawn_at' => $block['withdrawn_at']];
+                $rows[$key]['value'] = '#' . $block['media_id'] . ' ' . $block['alt'] . ($text === '' ? '' : "\n" . $text);
+            }
+        }
         return $rows;
     }
 

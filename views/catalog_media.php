@@ -22,6 +22,25 @@ function storefrontMediaUrl(int $id, bool $preview = false): string
     return '/?page=store_media&media=' . $id . ($preview ? '&preview=1' : '');
 }
 
+function renderProductPicture(array $image, bool $preview = false, bool $zoom = false, bool $priority = false): void
+{
+    $withdrawn = $image['withdrawn_at'] !== null;
+    $src = storefrontMediaUrl((int) $image['id'], $preview);
+    ?>
+    <div class="product-picture"<?= $withdrawn ? '' : ' data-product-picture' ?>>
+        <?php if (!$withdrawn): ?>
+            <?php if ($zoom): ?><a href="<?= e($src) ?>" data-product-zoom data-media-source aria-label="放大 <?= e($image['alt']) ?>"><?php endif; ?>
+                <img src="<?= e($src) ?>" alt="<?= e($image['alt']) ?>" width="<?= e($image['width']) ?>" height="<?= e($image['height']) ?>"
+                    <?= $priority ? 'fetchpriority="high"' : 'loading="lazy"' ?><?= $zoom ? '' : ' data-media-source' ?>>
+            <?php if ($zoom): ?></a><?php endif; ?>
+        <?php endif; ?>
+        <span class="product-picture-fallback" data-media-fallback<?= $withdrawn ? '' : ' hidden' ?>>
+            <?= e($image['alt']) ?><?= $withdrawn ? '（图片已撤回）' : '' ?>
+        </span>
+    </div>
+    <?php
+}
+
 function storefrontUrl(string $slug): string
 {
     return '/s/' . rawurlencode($slug);

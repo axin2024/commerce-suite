@@ -25,7 +25,7 @@ trait StorefrontOperations
     public function merchantStorefrontMedia(int $merchant): array
     {
         $actor = $this->shopActor($merchant, 'catalog');
-        return $this->rows('SELECT id,alt,width,height FROM storefront_media WHERE shop_id=? ORDER BY id DESC', [$actor['shop_id']]);
+        return $this->rows('SELECT id,alt,width,height,withdrawn_at FROM storefront_media WHERE shop_id=? ORDER BY id DESC', [$actor['shop_id']]);
     }
 
     public function storefrontMedia(int $media, int $viewer = 0): ?array
@@ -33,26 +33,33 @@ trait StorefrontOperations
         if ($viewer) {
             $actor = $this->profile($viewer);
             if ($actor['role'] === 'merchant' && self::canManage($actor, 'catalog')) {
-                return $this->one('SELECT mime,content FROM storefront_media WHERE id=? AND shop_id=?', [$media, $actor['shop_id']]);
+                return $this->one('SELECT mime,content FROM storefront_media WHERE id=? AND shop_id=? AND withdrawn_at IS NULL',
+                    [$media, $actor['shop_id']]);
             }
             if ($actor['role'] === 'admin') {
-                return $this->one("SELECT m.mime,m.content FROM storefront_media m WHERE m.id=? AND (
+                return $this->one("SELECT m.mime,m.content FROM storefront_media m WHERE m.id=? AND m.withdrawn_at IS NULL AND (
                     EXISTS (SELECT 1 FROM storefront_revisions r WHERE r.cover_id=m.id AND r.shop_id=m.shop_id
                         AND (r.state='pending' OR EXISTS (SELECT 1 FROM storefront_revisions p
                             WHERE p.pending_shop_id=r.shop_id AND p.review_base_id=r.id)))
                     OR EXISTS (SELECT 1 FROM product_release_media rm JOIN product_releases r ON r.id=rm.release_id
                         JOIN products p ON p.id=r.product_id WHERE rm.media_id=m.id AND p.shop_id=m.shop_id
                         AND (r.state='pending' OR EXISTS (SELECT 1 FROM product_releases pending
+                            WHERE pending.pending_product_id=r.product_id AND pending.review_base_id=r.id)))
+                    OR EXISTS (SELECT 1 FROM product_release_details d JOIN product_releases r ON r.id=d.release_id
+                        JOIN products p ON p.id=r.product_id WHERE d.media_id=m.id AND p.shop_id=m.shop_id
+                        AND (r.state='pending' OR EXISTS (SELECT 1 FROM product_releases pending
                             WHERE pending.pending_product_id=r.product_id AND pending.review_base_id=r.id))))", [$media]);
             }
             return null;
         }
         return $this->one("SELECT m.mime,m.content FROM storefront_media m JOIN shops s ON s.id=m.shop_id
-            WHERE m.id=? AND s.status='active' AND (
+            WHERE m.id=? AND m.withdrawn_at IS NULL AND s.status='active' AND (
                 EXISTS (SELECT 1 FROM storefront_live l JOIN storefront_revisions r ON r.id=l.revision_id
                     WHERE l.shop_id=m.shop_id AND r.cover_id=m.id)
                 OR EXISTS (SELECT 1 FROM product_release_media rm JOIN products p ON p.release_id=rm.release_id
-                    WHERE rm.media_id=m.id AND p.shop_id=m.shop_id AND p.status='active'))", [$media]);
+                    WHERE rm.media_id=m.id AND p.shop_id=m.shop_id AND p.status='active')
+                OR EXISTS (SELECT 1 FROM product_release_details d JOIN products p ON p.release_id=d.release_id
+                    WHERE d.media_id=m.id AND p.shop_id=m.shop_id AND p.status='active'))", [$media]);
     }
 
     public function saveStorefront(int $merchant, int $base, string $slug, string $title, string $description,
@@ -71,7 +78,7 @@ trait StorefrontOperations
             if ((int) ($latest['id'] ?? 0) !== $base) {
                 throw new RuleViolation('店铺已有更新版本，请刷新后再编辑。');
             }
-            $this->requireOwnedMedia($shop, $cover === null ? [] : [$cover]);
+            $this->requireOwnedMedia($shop, $cover === null ? [] : [$cover], [$latest['cover_id'] ?? null]);
             $this->requireAvailableStorefrontSlug($shop, $slug);
             $sections = $this->storefrontSections($shop, $sections);
             $revision = $this->insert("INSERT INTO storefront_revisions
@@ -242,7 +249,7 @@ trait StorefrontOperations
 
     private function storefrontReviewVersion(int $revision): ?array
     {
-        return $this->one('SELECT r.*,m.alt AS cover_alt FROM storefront_revisions r
+        return $this->one('SELECT r.*,m.alt AS cover_alt,m.withdrawn_at AS cover_withdrawn_at FROM storefront_revisions r
             LEFT JOIN storefront_media m ON m.id=r.cover_id WHERE r.id=?', [$revision]);
     }
 
@@ -267,7 +274,7 @@ trait StorefrontOperations
                 default => $value,
             }];
             if ($key === 'cover_id' && $value !== null) {
-                $rows[$key]['media'] = ['id' => $value, 'alt' => $revision['cover_alt']];
+                $rows[$key]['media'] = ['id' => $value, 'alt' => $revision['cover_alt'], 'withdrawn_at' => $revision['cover_withdrawn_at']];
             }
         }
         return $rows;
@@ -280,7 +287,8 @@ trait StorefrontOperations
 
     public function publishedStorefront(string $slug): ?array
     {
-        return $this->one("SELECT r.*,m.alt AS cover_alt FROM storefront_live l JOIN storefront_revisions r ON r.id=l.revision_id
+        return $this->one("SELECT r.*,m.alt AS cover_alt,m.withdrawn_at AS cover_withdrawn_at
+            FROM storefront_live l JOIN storefront_revisions r ON r.id=l.revision_id
             JOIN shops s ON s.id=l.shop_id LEFT JOIN storefront_media m ON m.id=r.cover_id
             WHERE l.slug=? AND s.status='active'", [$slug]);
     }
@@ -310,18 +318,22 @@ trait StorefrontOperations
         return array_column($this->visibleCatalogProducts(['p.shop_id=?', "p.id IN ($placeholders)"], [$shop, ...$ids]), null, 'id');
     }
 
-    private function requireOwnedMedia(int $shop, array $media): void
+    private function requireOwnedMedia(int $shop, array $media, array $existing = []): void
     {
         foreach ($media as $id) {
-            if (!is_int($id) || !$this->one('SELECT id FROM storefront_media WHERE id=? AND shop_id=?', [$id, $shop])) {
+            $asset = is_int($id) ? $this->one('SELECT withdrawn_at FROM storefront_media WHERE id=? AND shop_id=?', [$id, $shop]) : null;
+            if (!$asset) {
                 throw new RuleViolation('素材不存在或不属于本店。');
+            }
+            if ($asset['withdrawn_at'] !== null && !in_array($id, $existing, true)) {
+                throw new RuleViolation('该图片已撤回，请选择本店其他可用图片。');
             }
         }
     }
 
     public function releaseMedia(int $release): array
     {
-        return $this->rows('SELECT m.id,m.alt,m.width,m.height FROM product_release_media rm
+        return $this->rows('SELECT m.id,m.alt,m.width,m.height,m.withdrawn_at FROM product_release_media rm
             JOIN storefront_media m ON m.id=rm.media_id WHERE rm.release_id=? ORDER BY rm.position', [$release]);
     }
 }
