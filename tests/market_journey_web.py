@@ -17,8 +17,9 @@ def stock(page, count):
     page.goto(BASE + "/?page=merchant")
     product = page.locator("details.inventory").filter(has=page.locator("summary").filter(has_text="NORTH-01"))
     product.locator("summary").first.click()
-    form = product.locator("form").filter(has=page.get_by_label("主仓（预留", exact=False))
-    form.get_by_role("spinbutton").fill(str(count))
+    label = re.compile(r"^主仓.*在库.*预占.*可售")
+    form = product.locator("form").filter(has=page.get_by_label(label))
+    form.get_by_label(label).fill(str(count))
     form.get_by_role("button", name="调整库存").click()
     expect(page.get_by_role("status")).to_contain_text("操作已保存")
 
@@ -47,9 +48,11 @@ def run():
         buyer.goto(BASE)
         expect(buyer.get_by_role("heading", name="周末搭配")).to_be_visible()
         buyer.locator("#venue-shelves").get_by_role("link", name=re.compile("NORTH-01")).click()
-        buyer.get_by_text("到货提醒", exact=True).click()
-        buyer.get_by_label("订阅渠道").select_option(label="北仓河畔店")
-        buyer.get_by_role("button", name="订阅到货").click()
+        restock = buyer.locator("#restock")
+        if restock.get_attribute("open") is None:
+            restock.locator("summary").click()
+        restock.get_by_label("订阅渠道").select_option(label="北仓河畔店")
+        restock.get_by_role("button", name="订阅到货").click()
         wish = buyer.locator("#wishes article").filter(has_text="NORTH-01")
         previous = re.search(r"共 (\d+) 次",wish.inner_text())
         count = int(previous[1]) if previous else 0
@@ -76,7 +79,7 @@ def run():
         order.get_by_role("button", name="模拟支付").click()
         north.goto(BASE + "/?page=merchant")
         shipment = north.locator("#fulfillment .record").filter(has=north.locator(f'input[name="merchant_order"][value="{sub}"]'))
-        shipment.locator("summary").first.click()
+        shipment.locator("summary").filter(has_text="新建包裹").click()
         shipment.get_by_label("承运商代码").fill("demo")
         tracking = "JOURNEY-" + number
         shipment.get_by_label("运单号").fill(tracking)
