@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from uuid import uuid4
 
-from web_support import BASE, Session, extract, forms
+from web_support import BASE, Session, delivery_fields, extract, forms
 
 
 def send(path, header_prefix, secret, payload, signature=None, timestamp=None, method="POST"):
@@ -51,7 +51,7 @@ assert email in buyer.load("/?page=account")
 catalog = "/?q=NORTH-01"
 product = extract(buyer.load(catalog), "product")
 buyer.submit(catalog, "cart", product=product, quantity=2)
-quote = buyer.submit("/?page=cart", "quote", channel="web", destination="测试包裹配送地址")
+quote = buyer.submit("/?page=cart", "quote", channel="web", **delivery_fields("测试包裹配送地址"))
 placed = buyer.submit("/?page=cart", "place", token=extract(quote, "token"))
 order = extract(forms(placed, "channel_pay")[0], "order")
 link_page = buyer.submit("/?page=orders", "channel_pay", order=order)

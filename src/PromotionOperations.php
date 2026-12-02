@@ -187,13 +187,24 @@ trait PromotionOperations
     {
         $mode = $lock ? ' FOR SHARE' : '';
         if ($coupon !== null) {
-            $campaign = $this->one("SELECT r.* FROM coupon_claims c JOIN promotions p ON p.id=c.promotion_id
+            $campaign = $this->one("SELECT r.*,c.order_id,c.redeemed_at,p.enabled,
+                r.ends_at<=UTC_TIMESTAMP() AS expired FROM coupon_claims c JOIN promotions p ON p.id=c.promotion_id
                 JOIN promotion_revisions r ON r.id=c.revision_id
-                WHERE c.buyer_id=? AND c.promotion_id=? AND c.order_id IS NULL AND c.redeemed_at IS NULL
-                    AND p.enabled=1 AND (r.ends_at IS NULL OR r.ends_at>UTC_TIMESTAMP())" . $mode, [$buyer, $coupon]);
-            $offer = $campaign ? $this->promotionPrice($items, $campaign) : null;
+                WHERE c.buyer_id=? AND c.promotion_id=?" . $mode, [$buyer, $coupon]);
+            $message = match (true) {
+                !$campaign => '当前账号尚未领取这张优惠券',
+                $campaign['redeemed_at'] !== null => '这张优惠券已使用',
+                $campaign['order_id'] !== null => '这张优惠券已被待付款订单占用',
+                (bool) $campaign['expired'] => '这张优惠券已过期',
+                !(bool) $campaign['enabled'] => '这张优惠券的活动已暂停',
+                default => null,
+            };
+            if ($message !== null) {
+                throw new RuleViolation($message . '，请重新选券。');
+            }
+            $offer = $this->promotionPrice($items, $campaign);
             if (!$offer) {
-                throw new RuleViolation('优惠券已失效、被使用或当前商品未达到活动门槛。');
+                throw new RuleViolation('当前商品未达到活动门槛或适用范围，请重新选券。');
             }
             return $offer;
         }

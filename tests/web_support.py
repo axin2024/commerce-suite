@@ -65,3 +65,7 @@ def forms(html, action):
 def pickup_choices(cart):
     selections = re.findall(r'<select name="(pickup_locations\[\d+\])">(.*?)</select>', cart, flags=re.S)
     return {field: re.search(r'<option value="(\d+)"', options)[1] for field, options in selections}
+
+
+def delivery_fields(destination, recipient="测试收件人", phone="13812345678", region="31"):
+    return {"address": "0", "recipient": recipient, "phone": phone, "region_code": region, "destination": destination}

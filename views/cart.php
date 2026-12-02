@@ -79,6 +79,7 @@
             if (($savedQuote['channel'] ?? null) === 'store' && !isset($savedQuote['pickup_locations'])) {
                 $savedQuote = null;
             }
+            $checkoutOptions = $_SESSION['checkout_delivery_error']['options'] ?? $savedQuote ?? [];
             $revisions = array_column($selected, 'revision', 'product_id');
             $coupons = $app->cartCoupons((int) $user['id'], $selected);
             $couponOptions = array_filter($coupons, static fn(array $coupon): bool => $coupon['status'] === 'available');
@@ -98,16 +99,15 @@
             <?php form('quote'); ?>
             <label>履约方式<select name="channel">
                 <option value="web">快递配送</option>
-                <option value="store"<?= ($savedQuote['channel'] ?? '') === 'store' ? ' selected' : '' ?>>门店自提</option>
-                <?php if (count($selected) > 1): ?><option value="mixed"<?= ($savedQuote['channel'] ?? '') === 'mixed' ? ' selected' : '' ?>>配送与自提一起结算</option><?php endif; ?>
+                <option value="store"<?= ($checkoutOptions['channel'] ?? '') === 'store' ? ' selected' : '' ?>>门店自提</option>
+                <?php if (count($selected) > 1): ?><option value="mixed"<?= ($checkoutOptions['channel'] ?? '') === 'mixed' ? ' selected' : '' ?>>配送与自提一起结算</option><?php endif; ?>
             </select></label>
-            <label>配送地址<input name="destination" value="<?= e($savedQuote && $savedQuote['channel'] !== 'store' ? $savedQuote['destination'] : '') ?>"
-                maxlength="80" placeholder="配送商品使用此地址"></label>
+            <?php $addressQuote = $savedQuote; require __DIR__ . '/checkout_delivery.php'; ?>
             <?php if (count($selected) > 1): ?><fieldset class="cart-line-fulfillment storefront-group">
                 <legend>逐件选择履约方式</legend>
                 <?php foreach ($selected as $line):
                     $productId = $line['product_id'];
-                    $mode = $savedQuote['fulfillment'][$productId] ?? ($line['delivery'] ? 'web' : 'store'); ?>
+                    $mode = $checkoutOptions['fulfillment'][$productId] ?? ($line['delivery'] ? 'web' : 'store'); ?>
                     <label><?= e($line['name']) ?> · <?= e($line['sku']) ?>
                         <select name="fulfillment[<?= e($productId) ?>]">
                             <?php if ($line['delivery']): ?><option value="web"<?= $mode === 'web' ? ' selected' : '' ?>>快递配送</option><?php endif; ?>
@@ -123,7 +123,7 @@
                     <select name="pickup_locations[<?= e($shop) ?>]">
                         <option value=""><?= isset($pickupOptions[$shop]) ? '门店自提时选择' : '暂无可选门店' ?></option>
                         <?php foreach ($pickupOptions[$shop] ?? [] as $location): ?>
-                            <option value="<?= e($location['id']) ?>"<?= ($savedQuote['pickup_locations'][$shop] ?? null) === $location['id'] ? ' selected' : '' ?>>
+                            <option value="<?= e($location['id']) ?>"<?= ($checkoutOptions['pickup_locations'][$shop] ?? null) === $location['id'] ? ' selected' : '' ?>>
                                 <?= e($location['name']) ?> · <?= e($location['address']) ?></option>
                         <?php endforeach; ?>
                     </select>
@@ -134,7 +134,7 @@
                     <option value="">系统匹配可用活动</option>
                     <?php foreach ($couponOptions as $coupon): ?>
                         <option value="<?= e($coupon['id']) ?>"<?= $coupon['cart_reason'] !== null ? ' disabled'
-                            : ($quotedCoupon === (int) $coupon['id'] ? ' selected' : '') ?>>
+                            : (($checkoutOptions['coupon'] ?? null) === (int) $coupon['id'] ? ' selected' : '') ?>>
                             <?= e($coupon['name']) ?><?= $coupon['cart_reason'] !== null ? ' · 当前不可用' : '' ?></option>
                     <?php endforeach; ?>
                 </select></label>
@@ -162,12 +162,16 @@
             <?php if (!empty($loyaltyPolicy['redeem_percent'])): ?>
                 <?php $available = min(Commerce::MAX_POINTS_PER_ORDER, (int) $app->loyaltyAccount((int) $user['id'])['available']); ?>
                 <label>积分抵扣（1 积分抵 1 分）<input type="number" min="0" max="<?= e($available) ?>" name="points"
-                    value="<?= e(min($available, $savedQuote['loyalty']['spent'] ?? 0)) ?>"></label>
+                    value="<?= e(min($available, $checkoutOptions['loyalty']['spent'] ?? 0)) ?>"></label>
                 <p class="muted">可用 <?= e($available) ?> 积分，最多抵扣商品金额的 <?= e($loyaltyPolicy['redeem_percent']) ?>%。</p>
             <?php endif; ?>
             <button class="secondary">计算费用</button></form>
             <?php if ($quote): ?>
                 <h3>确认订单金额</h3>
+                <?php if (isset($quote['shipping_address'])): $shippingAddress = $quote['shipping_address']; ?>
+                    <p>配送至 <?= e($quote['destination']) ?> · <?= e($shippingAddress['recipient']) ?> ·
+                        <?= e(maskedDeliveryPhone($shippingAddress['phone'])) ?></p>
+                <?php endif; ?>
                 <?php if (isset($quote['previous'])): ?>
                     <?php
                     $previous = $quote['previous'];
@@ -246,6 +250,7 @@
                     <?php endif; ?>
                     <dt class="checkout-total">应付金额</dt><dd class="checkout-total"><strong><?= cash($quote['total']) ?></strong></dd>
                 </dl>
+                <?php require __DIR__ . '/checkout_allocations.php'; ?>
                 <?php if (!empty($quote['loyalty']['earned'])): ?><p class="muted">支付后预计赠 <?= e($quote['loyalty']['earned']) ?> 积分。</p><?php endif; ?>
                 <?php if ($quote['channel'] === 'store'): ?>
                     <ul class="muted">

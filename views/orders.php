@@ -92,6 +92,9 @@ foreach ($orders as $order) {
             'store' => '门店自提', 'mixed' => '配送与自提 · 配送地址 ' . e($order['destination']), default => '配送 · ' . e($order['destination']),
         } ?>
             · <?= e($order['created_at']) ?> UTC</p>
+        <?php if ($order['delivery_recipient'] !== null): ?>
+            <p class="muted">收件人 <?= e($order['delivery_recipient']) ?> · <?= e(maskedDeliveryPhone($order['delivery_phone'])) ?></p>
+        <?php endif; ?>
         <?php if ($order['channel'] !== 'store'): ?><p class="muted">配送运费 <?= cash($order['shipping']) ?></p><?php endif; ?>
         <?php if ($order['promotion_name']): ?>
             <p class="muted"><?= e($order['promotion_name']) ?> · 优惠 <?= cash($order['discount']) ?></p>

@@ -15,7 +15,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from web_support import BASE, Session, extract, forms, pickup_choices
+from web_support import BASE, Session, delivery_fields, extract, forms, pickup_choices
 
 
 SANDBOX_SECRET = os.environ.get("COMMERCE_SANDBOX_WEBHOOK_SECRET")
@@ -608,7 +608,7 @@ if SHIPPING_SECRET:
                  version=extract(stock_form, "version"), warehouse=extract(stock_form, "warehouse"))
     buyer.submit("/?page=cart", "cart", product=variant_product, remove=1)
     buyer.submit(delivery_listing, "cart", product=delivery_product, quantity=3)
-    split = buyer.submit("/?page=cart", "quote", channel="web", destination="网页配送验收地址")
+    split = buyer.submit("/?page=cart", "quote", channel="web", **delivery_fields("网页配送验收地址"))
     assert "<dt>发货仓数</dt><dd>2</dd>" in split and "¥52.00" in split
     open_order = buyer.submit("/?page=cart", "place", token=extract(split, "token"))
     buyer.submit("/?page=orders", "pay", order=extract(open_order, "order"), amount=5200)
@@ -820,7 +820,7 @@ freight_buyer = Session()
 freight_buyer.submit("/?page=account", "register",
                      email=f"freight-{uuid4().hex}@example.test", password="CommerceFixture-2026")
 freight_buyer.submit(catalog_a, "cart", product=part_a, quantity=1)
-old_freight = freight_buyer.submit("/?page=cart", "quote", channel="web", destination="运费规则测试地址")
+old_freight = freight_buyer.submit("/?page=cart", "quote", channel="web", **delivery_fields("运费规则测试地址"))
 assert "运费</dt><dd>¥8.00" in old_freight
 
 merchant_path = "/?page=merchant"
@@ -850,7 +850,7 @@ published = north.submit(merchant_path, "freight_publish", revision=paid_freight
 freight_form, = forms(published, "freight_publish")
 free_freight_revision = extract(freight_form, "revision")
 freight_buyer.submit(catalog_a, "cart", product=part_a, quantity=1)
-free_freight = freight_buyer.submit("/?page=cart", "quote", channel="web", destination="运费规则测试地址")
+free_freight = freight_buyer.submit("/?page=cart", "quote", channel="web", **delivery_fields("运费规则测试地址"))
 assert "运费</dt><dd>¥0.00" in free_freight
 order_row = re.search(rf"<tr><th scope=\"row\">#\d+</th><td>#{freight_parent}</td>.*?</tr>",
                       north.load("/?page=merchant_orders"), re.S)[0]
@@ -860,7 +860,7 @@ if 'value="consolidation_v1"' in freight_form:
                                     strategy="consolidation_v1", base_fee="7.01")
     plugin_form, = forms(plugin_published, "freight_publish")
     plugin_revision = extract(plugin_form, "revision")
-    plugin_freight = freight_buyer.submit("/?page=cart", "quote", channel="web", destination="扩展计费验收地址")
+    plugin_freight = freight_buyer.submit("/?page=cart", "quote", channel="web", **delivery_fields("扩展计费验收地址"))
     assert "运费</dt><dd>¥7.01" in plugin_freight
     plugin_order = freight_buyer.submit("/?page=cart", "place", token=extract(plugin_freight, "token"))
     plugin_parent = extract(plugin_order, "order")

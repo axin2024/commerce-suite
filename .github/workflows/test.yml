@@ -65,7 +65,7 @@ jobs:
           php bin/commerce.php migrate
           php bin/commerce.php seed
           python3 tests/web_smoke.py
-      - name: Check public series paging, direct checkout and buyer order history
+      - name: Check public catalog, buyer checkout, address snapshots and allocated refunds
         env:
           COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4
         run: |
@@ -85,6 +85,8 @@ jobs:
           python3 tests/public_catalog_web.py
           python3 tests/direct_checkout_web.py
           php tests/buyer_order_history.php
+          php tests/buyer_delivery.php
+          php tests/checkout_allocations.php
       - name: Run catalog channel HTTP checks
         env:
           COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4

@@ -76,8 +76,10 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
 <?php if ($canCatalog) { require __DIR__ . '/catalog_workbench.php'; } ?>
 <?php if ($isOwner && $canOperate) { require __DIR__ . '/freight_workbench.php'; } ?>
 <?php if ($canFulfill):
-    $merchantOrders = $app->rows("SELECT m.*,o.destination,c.code AS source_channel,co.reference AS source_reference
+    $merchantOrders = $app->rows("SELECT m.*,o.destination,c.code AS source_channel,co.reference AS source_reference,
+        a.recipient AS delivery_recipient,a.phone AS delivery_phone
         FROM merchant_orders m JOIN orders o ON o.id=m.order_id
+        LEFT JOIN order_shipping_addresses a ON a.order_id=m.order_id
         LEFT JOIN channel_orders co ON co.order_id=m.order_id
         LEFT JOIN catalog_channels c ON c.id=co.channel_id AND c.shop_id=m.shop_id
         WHERE m.shop_id=? AND m.fulfillment_channel='web' AND m.status IN ('ready','partial','shipped','fulfilled')
@@ -92,6 +94,11 @@ $pickupLocations = $isOwner && $canOperate ? $app->merchantPickupLocations((int)
                     <p class="muted"><?= e($order['source_channel']) ?> · <?= e($order['source_reference']) ?></p>
                 <?php endif; ?>
                 <p class="muted"><?= e($order['destination']) ?></p>
+                <?php if ($order['delivery_recipient'] !== null): ?>
+                    <p class="muted">收件人 <?= e($order['delivery_recipient']) ?> ·
+                        <?= e(in_array($order['status'], ['ready', 'partial'], true)
+                            ? $order['delivery_phone'] : maskedDeliveryPhone($order['delivery_phone'])) ?></p>
+                <?php endif; ?>
                 <?php if ($app->hasPendingPreorders((int) $order['id'])): ?><p class="muted">部分商品等待预售到货。</p><?php endif; ?>
                 <?php foreach ($app->rows('SELECT i.name,i.sku,i.quantity,r.color,r.size FROM order_items i
                     LEFT JOIN product_releases r ON r.id=i.product_release_id WHERE i.merchant_order_id=? ORDER BY i.id', [$order['id']]) as $line): ?>

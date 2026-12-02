@@ -61,7 +61,10 @@ def run():
         buyer.goto(BASE)
         buyer.locator("#venue-shelves").get_by_role("link", name=re.compile("POND-02")).click()
         buyer.get_by_role("button", name="加入购物车").click()
-        buyer.get_by_label("配送地址").fill("会场联合验收地址")
+        buyer.get_by_label("收件人姓名").fill("会场收件人")
+        buyer.get_by_label("配送联系电话").fill("13812345678")
+        buyer.get_by_label("收件地区").select_option("31")
+        buyer.get_by_label("配送详细地址").fill("会场联合验收地址")
         buyer.get_by_role("button", name="计算费用").click()
         buyer.get_by_role("button", name="确认订单", exact=True).click()
         order = buyer.locator("article.order").first

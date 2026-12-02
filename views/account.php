@@ -5,6 +5,7 @@
         <?php form('logout'); ?><button class="secondary">退出登录</button></form>
     </section>
     <?php if ($role === 'buyer'): ?>
+        <?php require __DIR__ . '/account_delivery.php'; ?>
         <section class="panel" id="wishes"><h2>心愿单与到货提醒</h2>
             <?php $wishes = $app->buyerWishes((int)$user['id']); if (!$wishes): ?><p>还没有收藏的商品。</p><?php endif; ?>
             <?php foreach ($wishes as $wish): ?>

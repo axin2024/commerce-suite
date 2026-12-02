@@ -4,7 +4,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from web_support import BASE, Session, extract, forms
+from web_support import BASE, Session, delivery_fields, extract, forms
 
 
 CHANNELS = "/?page=sales_channels"
@@ -120,7 +120,7 @@ print("Catalog channel access and pagination passed.")
 product_query = "/?q=NORTH-01"
 product = extract(buyer.load(product_query), "product")
 buyer.submit(product_query, "cart", product=product, quantity=1)
-quote = buyer.submit("/?page=cart", "quote", channel="web", destination="渠道验收配送地址")
+quote = buyer.submit("/?page=cart", "quote", channel="web", **delivery_fields("渠道验收配送地址"))
 order = buyer.submit("/?page=cart", "place", token=extract(quote, "token"))
 assert "已创建，请在 15 分钟内完成支付" in order
 held = catalog(north_key)["items"][0]

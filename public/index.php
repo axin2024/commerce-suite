@@ -36,6 +36,25 @@ function number(string $key, int $min = 1, int $max = PHP_INT_MAX): int
     return $value;
 }
 
+function deliveryFields(): array
+{
+    return ['recipient' => input('recipient'), 'phone' => input('phone'), 'region_code' => input('region_code'), 'detail' => input('destination')];
+}
+
+function checkoutDelivery(string $channel): ?array
+{
+    if ($channel === 'store') {
+        return null;
+    }
+    $address = input('address');
+    return ['id' => $address === '' ? null : number('address', 0)] + deliveryFields();
+}
+
+function maskedDeliveryPhone(string $phone): string
+{
+    return substr($phone, 0, 2) . str_repeat('*', strlen($phone) - 5) . substr($phone, -3);
+}
+
 function storefrontIds(mixed $raw, int $limit): array
 {
     if (!is_array($raw) || count($raw) > $limit) {
@@ -487,7 +506,9 @@ try {
                     if ($action === 'direct_quote') {
                         $mode = input('channel');
                         $location = $mode === 'store' && input('location') !== '' ? number('location') : null;
-                        $app->quoteDirectCheckout($id, $draft, $mode, input('destination'), $location);
+                        $checkoutOptions = ['channel' => $mode, 'location' => $location];
+                        $delivery = checkoutDelivery($mode);
+                        $app->quoteDirectCheckout($id, $draft, $mode, '', $location, $delivery);
                         redirect($next, $nextParams);
                     }
                     $directOrder = $app->confirmDirectQuote($id, $draft, input('token'));
@@ -525,7 +546,10 @@ try {
                     if (!is_array($fulfillment) || count($fulfillment) > 30) {
                         throw new RuleViolation('商品履约方式无效。');
                     }
-                    $_SESSION['quote'] = $app->quoteCart($id, $channel, input('destination'), $coupon, $locations, $points, $fulfillment);
+                    $checkoutOptions = ['channel' => $channel, 'pickup_locations' => $locations, 'fulfillment' => $fulfillment,
+                        'coupon' => $coupon, 'loyalty' => ['spent' => $points]];
+                    $delivery = checkoutDelivery($channel);
+                    $_SESSION['quote'] = $app->quoteCart($id, $channel, '', $coupon, $locations, $points, $fulfillment, $delivery);
                     break;
                 case 'place':
                     $next = 'cart';
@@ -554,6 +578,15 @@ try {
                 case 'claim_coupon':
                     $_SESSION['notice'] = $app->claimCoupon($id, number('promotion')) ? '优惠券已领取。' : '该优惠券已领取。';
                     redirect('account');
+                case 'address_save':
+                    $next = 'account';
+                    $address = input('address') === '' ? null : number('address');
+                    $app->saveBuyerAddress($id, $address, deliveryFields(), input('make_default') === '1');
+                    break;
+                case 'address_delete':
+                    $next = 'account';
+                    $app->deleteBuyerAddress($id, number('address'));
+                    break;
                 case 'pay':
                     $order = number('order');
                     $app->demoPay($id, $order, 'demo-order-' . $order, number('amount'));
@@ -927,6 +960,11 @@ try {
             $_SESSION['notice'] = '操作已保存。';
         } catch (RuleViolation $error) {
             $_SESSION['failure'] = $error->getMessage();
+            if ($error instanceof DeliveryAddressViolation && isset($delivery)) {
+                $_SESSION['checkout_delivery_error'] = ['page' => $next, 'field' => $error->field,
+                    'input' => array_filter($delivery, static fn(mixed $value): bool => !is_string($value) || strlen($value) <= 300),
+                    'options' => $checkoutOptions];
+            }
         }
         redirect($next, $nextParams);
     }

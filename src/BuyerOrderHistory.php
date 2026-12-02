@@ -60,8 +60,10 @@ trait BuyerOrderHistory
             $where[] = '(o.created_at<? OR (o.created_at=? AND o.id<?))';
             array_push($params, $parts[1], $parts[1], $parts[2]);
         }
-        $rows = $this->rows('SELECT o.*,r.name AS promotion_name,c.restored_at AS coupon_restored_at FROM orders o
+        $rows = $this->rows('SELECT o.*,r.name AS promotion_name,c.restored_at AS coupon_restored_at,
+            a.recipient AS delivery_recipient,a.phone AS delivery_phone FROM orders o
             LEFT JOIN promotion_revisions r ON r.id=o.promotion_revision_id LEFT JOIN coupon_refund_restorations c ON c.order_id=o.id
+            LEFT JOIN order_shipping_addresses a ON a.order_id=o.id
             WHERE ' . implode(' AND ', $where) . ' ORDER BY o.created_at DESC,o.id DESC LIMIT 21', $params);
         $next = '';
         if (count($rows) > 20) {

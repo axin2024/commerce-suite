@@ -27,7 +27,7 @@ $quote = $checkout && $checkout['snapshot'] ? json_decode($checkout['snapshot'],
                 <?php if ($product['pickup']): ?><option value="store"<?= ($quote['channel'] ?? '') === 'store' ? ' selected' : '' ?>>门店自提</option><?php endif; ?>
             </select></label>
             <?php if ($product['delivery']): ?>
-                <label>配送地址<input name="destination" maxlength="80" value="<?= e(($quote['channel'] ?? '') === 'web' ? $quote['destination'] : '') ?>"></label>
+                <?php $addressQuote = $quote; require __DIR__ . '/checkout_delivery.php'; ?>
             <?php endif; ?>
             <?php if ($product['pickup']): ?>
                 <label>自提门店<select name="location"><option value="">请选择有货门店</option>
@@ -40,6 +40,10 @@ $quote = $checkout && $checkout['snapshot'] ? json_decode($checkout['snapshot'],
             <?php endif; ?>
             <button class="secondary">计算费用</button></form>
             <?php if ($quote): ?>
+                <?php if (isset($quote['shipping_address'])): $shippingAddress = $quote['shipping_address']; ?>
+                    <p>配送至 <?= e($quote['destination']) ?> · <?= e($shippingAddress['recipient']) ?> ·
+                        <?= e(maskedDeliveryPhone($shippingAddress['phone'])) ?></p>
+                <?php endif; ?>
                 <?php if (isset($quote['previous'])): ?>
                     <p role="status">原应付 <?= cash($quote['previous']['total']) ?>。请查看本次明细。</p>
                 <?php endif; ?>
@@ -49,6 +53,7 @@ $quote = $checkout && $checkout['snapshot'] ? json_decode($checkout['snapshot'],
                     <dt>运费</dt><dd><?= cash($quote['shipping']) ?></dd>
                     <dt>应付金额</dt><dd><strong><?= cash($quote['total']) ?></strong></dd>
                 </dl>
+                <?php require __DIR__ . '/checkout_allocations.php'; ?>
                 <?php form('direct_place'); echo field('draft', $draft), field('token', $checkout['quote_token']); ?>
                 <button>提交订单</button></form>
             <?php endif; ?>

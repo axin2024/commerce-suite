@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from web_support import BASE, Session, extract, forms
+from web_support import BASE, Session, delivery_fields, extract, forms
 
 
 CHANNELS = "/?page=sales_channels"
@@ -180,7 +180,7 @@ assert "操作已保存" in north.submit(MERCHANT, "sku_stock", product=product,
                                 version=extract(stock, "version"), stock=1)
 one_left = priced(orders_key, draft("NORTH-02"), "last-unit")
 buyer.submit(product_page, "cart", product=product, quantity=1)
-cart = buyer.submit("/?page=cart", "quote", channel="web", destination="站内验收路 1 号")
+cart = buyer.submit("/?page=cart", "quote", channel="web", **delivery_fields("站内验收路 1 号"))
 buy = extract(cart, "token")
 partner, mall = race(lambda: api(orders_key, "place", one_left, base=SECOND),
                     lambda: buyer.submit("/?page=cart", "place", token=buy))

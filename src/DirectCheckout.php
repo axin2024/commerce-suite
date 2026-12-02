@@ -25,10 +25,12 @@ trait DirectCheckout
             WHERE d.id=? AND d.buyer_id=? AND (d.expires_at>UTC_TIMESTAMP() OR q.order_id IS NOT NULL)', [$draft, $buyer]);
     }
 
-    public function quoteDirectCheckout(int $buyer, string $draft, string $channel, string $destination, ?int $location): array
+    public function quoteDirectCheckout(
+        int $buyer, string $draft, string $channel, string $destination, ?int $location, ?array $delivery = null,
+    ): array
     {
         $this->actor($buyer, 'buyer');
-        return $this->transaction(function () use ($buyer, $draft, $channel, $destination, $location): array {
+        return $this->transaction(function () use ($buyer, $draft, $channel, $destination, $location, $delivery): array {
             $this->lockCart($buyer);
             $record = $this->lockDirectCheckout($buyer, $draft);
             if ($record['expired']) {
@@ -44,7 +46,14 @@ trait DirectCheckout
                 throw new RuleViolation('本次购买已生成订单，请到订单页查看。');
             }
             $locations = $channel === 'store' && $location !== null ? [$sku['shop_id'] => $location] : [];
+            $shipping = $this->checkoutDeliveryAddress($buyer, $channel, $delivery);
+            if ($shipping !== null) {
+                $destination = $shipping['region_name'] . ' ' . $shipping['detail'];
+            }
             $snapshot = $this->priceCart($buyer, [$product => (int) $record['quantity']], $channel, $destination, null, false, $locations, [], 0);
+            if ($shipping !== null) {
+                $snapshot['shipping_address'] = $shipping;
+            }
             $snapshot['direct_draft'] = $draft;
             $quote = $this->recordQuote($buyer, $snapshot);
             $this->query('UPDATE direct_checkout_drafts SET quote_token=?,expires_at=UTC_TIMESTAMP() + INTERVAL 30 MINUTE WHERE id=?',

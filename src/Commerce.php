@@ -32,12 +32,21 @@ require_once __DIR__ . '/ExchangeOperations.php';
 require_once __DIR__ . '/MerchantOrderHistory.php';
 require_once __DIR__ . '/BuyerOrderHistory.php';
 require_once __DIR__ . '/DirectCheckout.php';
+require_once __DIR__ . '/BuyerAddresses.php';
 require_once __DIR__ . '/FreightStrategies.php';
 require_once __DIR__ . '/FreightPolicyOperations.php';
 require_once __DIR__ . '/PaymentChannels.php';
 require_once __DIR__ . '/PaymentChannelOperations.php';
 
-final class RuleViolation extends RuntimeException {}
+class RuleViolation extends RuntimeException {}
+
+final class DeliveryAddressViolation extends RuleViolation
+{
+    public function __construct(public readonly string $field, string $message)
+    {
+        parent::__construct($message);
+    }
+}
 
 final class Commerce
 {
@@ -69,6 +78,7 @@ final class Commerce
     use MerchantOrderHistory;
     use BuyerOrderHistory;
     use DirectCheckout;
+    use BuyerAddresses;
     use FreightPolicyOperations;
     use PaymentChannelOperations;
 
@@ -709,17 +719,24 @@ final class Commerce
 
     public function quoteCart(
         int $buyer, string $channel, string $destination, ?int $coupon = null, array $pickupLocations = [], int $points = 0,
-        array $fulfillment = [],
+        array $fulfillment = [], ?array $delivery = null,
     ): array
     {
         $this->actor($buyer, 'buyer');
-        return $this->transaction(function () use ($buyer, $channel, $destination, $coupon, $pickupLocations, $points, $fulfillment): array {
+        return $this->transaction(function () use ($buyer, $channel, $destination, $coupon, $pickupLocations, $points, $fulfillment, $delivery): array {
             $this->lockCart($buyer);
             [$cart, $revisions, $preorders] = $this->selectedCart($buyer);
             if (!$cart) {
                 throw new RuleViolation('请先勾选要结算的商品。');
             }
+            $shipping = $this->checkoutDeliveryAddress($buyer, $channel, $delivery);
+            if ($shipping !== null) {
+                $destination = $shipping['region_name'] . ' ' . $shipping['detail'];
+            }
             $snapshot = $this->priceCart($buyer, $cart, $channel, $destination, $coupon, false, $pickupLocations, $preorders, $points, $fulfillment);
+            if ($shipping !== null) {
+                $snapshot['shipping_address'] = $shipping;
+            }
             $snapshot['cart_revisions'] = $revisions;
             return $this->recordQuote($buyer, $snapshot);
         });
@@ -799,9 +816,16 @@ final class Commerce
                 }
             }
             try {
+                $shipping = $snapshot['shipping_address'] ?? null;
+                if ($shipping !== null) {
+                    $this->deliveryRegionName($shipping['region_code'], true);
+                }
                 $current = $this->priceCart($buyer, $snapshot['cart'], $snapshot['channel'], $snapshot['destination'],
                     $snapshot['coupon'] ?? null, true, $snapshot['pickup_locations'], $snapshot['preorders'],
                     $snapshot['loyalty']['spent'] ?? 0, $snapshot['fulfillment'] ?? []);
+                if ($shipping !== null) {
+                    $current['shipping_address'] = $shipping;
+                }
             } catch (RuleViolation $error) {
                 if ($snapshot['channel'] !== 'mixed') {
                     throw $error;
@@ -862,6 +886,12 @@ final class Commerce
             $loyalty['revision_id'] ?? null, $loyalty['spent'] ?? 0, $loyalty['earned'] ?? 0,
             $current['total'] > 0 ? $this->paymentChannels->checkoutProvider : null,
         ]);
+        if (isset($current['shipping_address'])) {
+            $shipping = $current['shipping_address'];
+            $this->query('INSERT INTO order_shipping_addresses (order_id,address_id,recipient,phone,region_code,region_name,detail)
+                VALUES (?,?,?,?,?,?,?)', [$order, $shipping['address_id'], $shipping['recipient'], $shipping['phone'],
+                $shipping['region_code'], $shipping['region_name'], $shipping['detail']]);
+        }
         if ($current['coupon'] !== null) {
             $this->query('UPDATE coupon_claims SET order_id=? WHERE buyer_id=? AND promotion_id=?', [$order, $buyer, $current['coupon']]);
         }
