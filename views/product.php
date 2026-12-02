@@ -38,14 +38,6 @@
         <div class="product-detail-info">
             <p class="product-shop"><?php if ($p['storefront_slug']): ?><a href="<?= e(storefrontUrl($p['storefront_slug'])) ?>"><?= e($p['storefront_title']) ?></a><?php else: ?><?= e($p['shop_name']) ?><?php endif; ?></p>
             <h1 id="product-title"><?= e($p['name']) ?></h1>
-            <?php if ($role === 'buyer' && $p['pickup'] && ($wishLocations = $app->catalogPickupLocations((int)$p['shop_id']))): ?>
-                <?php form('wish_save'); echo field('product', $p['id']); ?>
-                <label>收藏门店<select name="location"><?php foreach ($wishLocations as $wishLocation): ?>
-                    <option value="<?= e($wishLocation['id']) ?>"><?= e($wishLocation['name']) ?></option>
-                <?php endforeach; ?></select></label>
-                <label><input type="checkbox" name="notify" value="1"> 接收该门店的站内到货提醒</label>
-                <button class="secondary">加入心愿单</button></form>
-            <?php endif; ?>
             <div class="product-price"><strong><?= cash($p['price']) ?></strong><span><?= $available ? '可售 ' . $available . ' 件' : '现货售罄' ?></span></div>
             <?php if ($p['pickup']): ?>
                 <p>有货自提门店 · <?= e(implode('、', array_column($app->availablePickupForProduct((int)$p['id']), 'name')) ?: '暂无') ?></p>
@@ -64,6 +56,22 @@
                 <div><dt>履约方式</dt><dd><?= e(implode(' · ', array_keys(array_filter(['快递配送' => $p['delivery'], '门店自提' => $p['pickup']])))) ?></dd></div>
             </dl>
             <?php require __DIR__ . '/catalog_purchase.php'; ?>
+            <?php if ($role === 'buyer'): ?>
+                <?php form('favorite_save'); echo field('product', $p['id']); ?><button class="secondary">收藏商品</button></form>
+                <?php $wishLocations = $p['pickup'] ? $app->catalogPickupLocations((int) $p['shop_id']) : []; ?>
+                <?php if ($p['delivery'] || $wishLocations): ?>
+                    <details><summary>到货提醒</summary>
+                        <?php form('wish_save'); echo field('product', $p['id']), field('notify', 1); ?>
+                        <label>订阅渠道<select name="location">
+                            <?php if ($p['delivery']): ?><option value="web">快递配送</option><?php endif; ?>
+                            <?php foreach ($wishLocations as $wishLocation): ?>
+                                <option value="<?= e($wishLocation['id']) ?>"><?= e($wishLocation['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                        <button class="secondary">订阅到货</button></form>
+                    </details>
+                <?php endif; ?>
+            <?php endif; ?>
         </div>
     </section>
 <?php endif; ?>

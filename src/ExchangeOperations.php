@@ -102,7 +102,7 @@ trait ExchangeOperations
         $this->query('UPDATE products SET reserved=reserved-1,stock=stock-?,version=version+1 WHERE id=?', [$qty,$product]);
         $this->query('UPDATE warehouse_stock SET reserved=reserved-1,stock=stock-? WHERE product_id=? AND warehouse_id=?',
             [$qty,$product,$warehouse]);
-        if (!$ship) { $this->notifyRestock($product,$warehouse,1); }
+        if (!$ship) { $this->notifyRestock($product, [$warehouse => 1]); }
     }
 
     public function sendExchangeReturn(int $buyer, int $id, string $tracking): void

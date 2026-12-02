@@ -169,6 +169,9 @@ $claimed = $role === 'buyer' ? array_column($app->buyerCoupons((int) $user['id']
                     <?php if ($p['delivery']): ?><span>快递配送</span><?php endif; ?>
                     <?php if ($p['pickup']): ?><span>门店自提</span><?php endif; ?>
                 </div>
+                <?php if ($role === 'buyer'): ?>
+                    <?php form('favorite_save'); echo field('product', $p['id']); ?><button class="secondary">收藏</button></form>
+                <?php endif; ?>
                 <?php $batches = $preorders[$p['id']] ?? []; require __DIR__ . '/catalog_purchase.php'; ?>
                 </div>
             </article>

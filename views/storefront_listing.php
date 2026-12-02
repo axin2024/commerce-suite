@@ -17,5 +17,8 @@
                     ? $variant['name'] : implode(' · ', array_filter([$variant['color'], $variant['size'], $variant['sku']]))) ?></a>
             <?php endforeach; ?>
         </div><?php endif; ?>
+        <?php if ($role === 'buyer' && empty($preview)): ?>
+            <?php form('favorite_save'); echo field('product', $listing['id']); ?><button class="secondary">收藏</button></form>
+        <?php endif; ?>
     </div>
 </article>

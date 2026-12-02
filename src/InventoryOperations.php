@@ -96,7 +96,7 @@ trait InventoryOperations
                 $this->query('INSERT INTO warehouse_stock (product_id,warehouse_id,stock) VALUES (?,?,?)', [$product, $location, $stock]);
             }
             $this->query('UPDATE products SET stock=?,version=version+1 WHERE id=?', [$total, $product]);
-            $this->notifyRestock($product, $location, $stock - $before);
+            $this->notifyRestock($product, [$location => $stock - $before]);
             $this->audit($merchant, 'inventory.stock_adjusted', $product, ['warehouse_id' => $location, 'before' => $before, 'after' => $stock]);
         });
     }
@@ -156,6 +156,7 @@ trait InventoryOperations
             }
             $this->query('UPDATE products SET reserved=reserved-?,stock=stock-?,version=version+1 WHERE id=?',
                 [$line['quantity'], $consume ? $line['quantity'] : 0, $line['product_id']]);
+            $released = [];
             foreach ($allocations as $held) {
                 $updated = $this->query('UPDATE warehouse_stock SET reserved=reserved-?,stock=stock-? WHERE product_id=? AND warehouse_id=?',
                     [$held['quantity'], $consume ? $held['quantity'] : 0, $line['product_id'], $held['warehouse_id']]);
@@ -163,9 +164,10 @@ trait InventoryOperations
                     throw new LogicException('Warehouse inventory balance is missing.');
                 }
                 if (!$consume) {
-                    $this->notifyRestock((int)$line['product_id'], (int)$held['warehouse_id'], (int)$held['quantity']);
+                    $released[$held['warehouse_id']] = (int) $held['quantity'];
                 }
             }
+            $this->notifyRestock((int) $line['product_id'], $released);
             $this->query("UPDATE order_inventory_allocations SET state=? WHERE order_item_id=? AND state='held'",
                 [$consume ? 'consumed' : 'released', $line['id']]);
         }

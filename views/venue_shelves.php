@@ -31,6 +31,9 @@ $brands = [];
                 <?= e($item['name']) ?> · <?= e($item['sku']) ?>
             </a>
             <p><?= cash($item['price']) ?> · <?= $item['stock'] > $item['reserved'] ? '现货' : '暂时缺货' ?></p>
+            <?php if ($role === 'buyer' && empty($preview)): ?>
+                <?php form('favorite_save'); echo field('product', $item['id']); ?><button class="secondary">收藏</button></form>
+            <?php endif; ?>
         </article>
     <?php endforeach; ?>
     </div>

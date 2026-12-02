@@ -340,6 +340,6 @@ trait ReturnOperations
         }
         $this->query('INSERT INTO warehouse_stock (product_id,warehouse_id,stock) VALUES (?,?,?)
             ON DUPLICATE KEY UPDATE stock=stock+?', [$product, $warehouse, $units, $units]);
-        $this->notifyRestock($product, $warehouse, $units);
+        $this->notifyRestock($product, [$warehouse => $units]);
     }
 }

@@ -6,15 +6,16 @@
     </section>
     <?php if ($role === 'buyer'): ?>
         <?php require __DIR__ . '/account_delivery.php'; ?>
-        <section class="panel" id="wishes"><h2>心愿单与到货提醒</h2>
-            <?php $wishes = $app->buyerWishes((int)$user['id']); if (!$wishes): ?><p>还没有收藏的商品。</p><?php endif; ?>
+        <?php require __DIR__ . '/favorites.php'; ?>
+        <section class="panel" id="wishes"><h2>到货订阅</h2>
+            <?php $wishes = $app->buyerWishes((int) $user['id']); if (!$wishes): ?><p>还没有到货订阅。</p><?php endif; ?>
             <?php foreach ($wishes as $wish): ?>
             <article><h3><?= e($wish['name']) ?> · <?= e($wish['sku']) ?></h3>
                 <p><?= e($wish['location_name']) ?> · <?= $wish['notify_enabled'] ? '到货提醒已开启' : '到货提醒已关闭' ?></p>
                 <?php if ($wish['last_notice']): ?><p>最近到货 <?= e($wish['last_notice']) ?> UTC · 共 <?= e($wish['notice_count']) ?> 次</p><?php endif; ?>
-                <?php if ($wish['listed']): ?><a href="/?page=product&amp;product=<?= e($wish['product_id']) ?>">查看当前价格和库存</a><?php else: ?><p>该规格或门店暂不可购买</p><?php endif; ?>
+                <?php if ($wish['listed']): ?><a href="/?page=product&amp;product=<?= e($wish['product_id']) ?>">查看当前价格和库存</a><?php else: ?><p>该规格或渠道暂不可购买</p><?php endif; ?>
                 <?php if ($wish['notify_enabled']): form('wish_unsubscribe'); echo field('wish', $wish['id']); ?><button class="secondary">关闭提醒</button></form><?php endif; ?>
-                <?php form('wish_remove'); echo field('wish', $wish['id']); ?><button class="secondary">移除收藏</button></form>
+                <?php form('wish_remove'); echo field('wish', $wish['id']); ?><button class="secondary">移除订阅</button></form>
             </article>
             <?php endforeach; ?>
         </section>

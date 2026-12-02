@@ -47,9 +47,9 @@ def run():
         buyer.goto(BASE)
         expect(buyer.get_by_role("heading", name="周末搭配")).to_be_visible()
         buyer.locator("#venue-shelves").get_by_role("link", name=re.compile("NORTH-01")).click()
-        buyer.get_by_label("收藏门店").select_option(label="北仓河畔店")
-        buyer.get_by_label("接收该门店的站内到货提醒").check()
-        buyer.get_by_role("button", name="加入心愿单").click()
+        buyer.get_by_text("到货提醒", exact=True).click()
+        buyer.get_by_label("订阅渠道").select_option(label="北仓河畔店")
+        buyer.get_by_role("button", name="订阅到货").click()
         wish = buyer.locator("#wishes article").filter(has_text="NORTH-01")
         previous = re.search(r"共 (\d+) 次",wish.inner_text())
         count = int(previous[1]) if previous else 0
@@ -67,8 +67,10 @@ def run():
         buyer.get_by_label("配送详细地址").fill("会场联合验收地址")
         buyer.get_by_role("button", name="计算费用").click()
         buyer.get_by_role("button", name="确认订单", exact=True).click()
-        order = buyer.locator("article.order").first
-        number = re.search(r"#(\d+)", order.locator("h2").inner_text())[1]
+        notice = buyer.get_by_text(re.compile(r"^订单 #\d+ 已创建"))
+        number = re.search(r"#(\d+)", notice.inner_text())[1]
+        buyer.goto(BASE + "/?page=orders&order_number=" + number)
+        order = buyer.locator("article.order").filter(has=buyer.get_by_role("heading", name=re.compile(rf"^订单 #{number}\b")))
         expect(order.locator(".suborder")).to_have_count(2)
         sub = order.locator(".suborder").filter(has_text="NORTH-01").get_attribute("id").removeprefix("suborder-")
         order.get_by_role("button", name="模拟支付").click()

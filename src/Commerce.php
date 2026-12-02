@@ -28,6 +28,7 @@ require_once __DIR__ . '/ChannelBillOperations.php';
 require_once __DIR__ . '/MarketVenues.php';
 require_once __DIR__ . '/VenueFunnel.php';
 require_once __DIR__ . '/MarketWishes.php';
+require_once __DIR__ . '/BuyerFavorites.php';
 require_once __DIR__ . '/ExchangeOperations.php';
 require_once __DIR__ . '/MerchantOrderHistory.php';
 require_once __DIR__ . '/BuyerOrderHistory.php';
@@ -55,6 +56,7 @@ final class Commerce
     use MarketVenues;
     use VenueFunnel;
     use MarketWishes;
+    use BuyerFavorites;
     use ExchangeOperations;
     use ProcurementOperations;
     use ProcurementPricing;

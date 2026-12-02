@@ -58,6 +58,9 @@
                         <button class="secondary">更新</button>
                         <button class="secondary" name="remove" value="1" formnovalidate>移除</button>
                     </div>
+                    <?php if ($role === 'buyer'): ?>
+                        <button class="secondary" name="favorite" value="1" formnovalidate>移入收藏</button>
+                    <?php endif; ?>
                     </form>
                     </div>
                 </div>

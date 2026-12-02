@@ -461,8 +461,13 @@ try {
                         throw new RuleViolation('请先使用买家账号登录。');
                     }
                     $productId = number('product');
-                    $qty = input('remove') === '1' ? 0 : number('quantity', 0, 99);
                     $revision = input('revision');
+                    if (input('favorite') === '1') {
+                        $app->moveCartLineToFavorites($id, $productId, $revision);
+                        $_SESSION['notice'] = '已移入收藏夹。';
+                        redirect('cart');
+                    }
+                    $qty = input('remove') === '1' ? 0 : number('quantity', 0, 99);
                     $selected = $revision === '' || input('selected') === '1';
                     $batch = input('preorder_batch') === '' ? null : number('preorder_batch');
                     if ($role === 'guest') {
@@ -689,10 +694,29 @@ try {
                         case 'exchange_ship': $app->shipExchange($id, $exchange, input('tracking')); break;
                     }
                     break;
+                case 'favorite_save':
+                    $next = 'account';
+                    $app->saveFavorite($id, number('product'));
+                    $_SESSION['notice'] = '已收藏商品。';
+                    redirect('account');
+                case 'favorite_group_create':
+                    $next = 'account';
+                    $app->createFavoriteGroup($id, input('name'));
+                    break;
+                case 'favorite_move':
+                    $next = 'account';
+                    $app->moveFavorite($id, number('favorite'), input('group') === '' ? null : number('group'));
+                    break;
+                case 'favorite_remove':
+                    $next = 'account';
+                    $app->removeFavorite($id, number('favorite'));
+                    break;
                 case 'wish_save':
                     $next = 'account';
-                    $app->saveWish($id, number('product'), number('location'), input('notify') === '1');
-                    break;
+                    $location = input('location') === 'web' ? null : number('location');
+                    $app->saveWish($id, number('product'), $location, input('notify') === '1');
+                    $_SESSION['notice'] = '已保存到货订阅。';
+                    redirect('account');
                 case 'wish_remove':
                 case 'wish_unsubscribe':
                     $next = 'account';
