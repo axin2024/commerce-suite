@@ -5,6 +5,8 @@
             <label>门店编号<input name="code" value="<?= e($location['code'] ?? '') ?>" maxlength="32" required></label>
             <label>门店名称<input name="name" value="<?= e($location['name'] ?? '') ?>" maxlength="32" required></label>
             <label>门店地址<input name="address" value="<?= e($location['address'] ?? '') ?>" maxlength="80" required></label>
+            <label>营业时间<input name="opening_hours" value="<?= e($location['opening_hours'] ?? '') ?>" maxlength="120"
+                placeholder="周一至周日 10:00–20:00"></label>
             <label class="inline"><input type="checkbox" name="enabled" value="1"<?= ($location['enabled'] ?? true) ? ' checked' : '' ?>>
                 接受新自提订单</label>
         <?php }; ?>
@@ -51,6 +53,7 @@
                 <?php elseif ($awaitingStock): ?><span class="badge">等待预售到货</span>
                 <?php else: ?><?= badge('pickup_pending') ?><?php endif; ?>
                 <p class="muted"><?= e($pickupOrder['location_address']) ?></p>
+                <?php if ($pickupOrder['opening_hours']): ?><p class="muted">营业时间 <?= e($pickupOrder['opening_hours']) ?></p><?php endif; ?>
                 <?php foreach ($app->rows('SELECT sku,name,quantity FROM order_items WHERE merchant_order_id=? ORDER BY id',
                     [$pickupOrder['id']]) as $line): ?>
                     <div><?= e($line['name']) ?> × <?= e($line['quantity']) ?> <span class="muted"><?= e($line['sku']) ?></span></div>

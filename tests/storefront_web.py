@@ -62,7 +62,7 @@ def approve_sku(page, sku):
     expect(page.get_by_role("status").filter(has_text="操作已保存")).to_be_visible()
 
 
-def mobile_checkout(merchant, buyer):
+def mobile_checkout(merchant, pond, buyer):
     merchant.goto(BASE + "/?page=merchant#freight")
     merchant.get_by_label("基础运费（元）").fill("10.00")
     merchant.get_by_role("button", name="发布运费规则").click()
@@ -102,17 +102,44 @@ def mobile_checkout(merchant, buyer):
     buyer.get_by_role("button", name="计算费用").click()
     costs = buyer.locator(".shop-cost")
     expect(costs.filter(has_text="北仓选物 · 配送")).to_contain_text("¥118.00")
+    expect(costs.filter(has_text="北仓选物 · 配送")).to_contain_text("配送地址 上海市 混合履约移动端测试地址")
     expect(costs.filter(has_text="池畔工房 · 自提")).to_contain_text("¥72.00")
+    expect(costs.filter(has_text="池畔工房 · 自提")).to_contain_text("营业时间 周一至周日 10:00–20:00")
     expect(buyer.locator("dd.checkout-total")).to_have_text("¥190.00")
     allocation = buyer.get_by_role("region", name="逐件优惠与实付")
     expect(allocation.get_by_role("row").filter(has_text="POND-01")).to_contain_text("¥8.00")
     expect(allocation.get_by_role("row").filter(has_text="NORTH-01")).to_contain_text("¥12.00")
     assert buyer.evaluate("document.documentElement.scrollWidth === innerWidth")
+
+    def accept_pickup(enabled):
+        pond.goto(BASE + "/?page=merchant#pickup")
+        edit = pond.locator("#pickup details").filter(has_text="池畔工房集市店")
+        edit.locator("summary").click()
+        edit.get_by_label("接受新自提订单").set_checked(enabled)
+        edit.get_by_role("button", name="保存门店").click()
+        expect(pond.get_by_role("status").filter(has_text="操作已保存")).to_be_visible()
+
+    location = buyer.get_by_label("池畔工房自提门店").input_value()
+    accept_pickup(False)
+    buyer.get_by_role("button", name="确认订单", exact=True).click()
+    expect(buyer.get_by_role("alert")).to_contain_text("请重新选择")
+    expect(buyer.get_by_label("池畔工房自提门店")).to_have_attribute("aria-invalid", "true")
+    expect(buyer.get_by_label("配送详细地址")).to_have_value("混合履约移动端测试地址")
+    expect(buyer.get_by_label("湖蓝陶瓷早餐杯 · POND-01")).to_have_value("store")
+    expect(buyer.locator("dd.checkout-total")).to_have_count(0)
+    accept_pickup(True)
+    buyer.reload()
+    buyer.get_by_label("池畔工房自提门店").select_option(location)
+    buyer.get_by_role("button", name="计算费用").click()
+    expect(buyer.locator("dd.checkout-total")).to_have_text("¥190.00")
     buyer.get_by_role("button", name="确认订单", exact=True).click()
 
     order = buyer.locator("article.order")
     expect(order.locator(".amount")).to_have_text("¥190.00")
     expect(order.locator(".suborder")).to_have_count(2)
+    expect(order.locator(".suborder").filter(has_text="北仓选物")).to_contain_text("配送地址 上海市 混合履约移动端测试地址")
+    expect(order.locator(".suborder").filter(has_text="池畔工房")).to_contain_text("池畔工房集市店")
+    expect(order.locator(".suborder").filter(has_text="池畔工房")).to_contain_text("营业时间 周一至周日 10:00–20:00")
     expect(order.get_by_role("button", name="模拟支付")).to_have_count(1)
     order.get_by_role("button", name="模拟支付").click()
     expect(order.get_by_role("heading", level=2)).to_contain_text("已付款")
@@ -192,7 +219,7 @@ def check():
         expect(public.locator(".product-price")).to_contain_text("可售 7 件")
         expect(public.get_by_role("link", name="北仓 V4 店面")).to_have_attribute("href", "/s/" + slug)
         assert public.evaluate("document.documentElement.scrollWidth === innerWidth")
-        mobile_checkout(merchant, public)
+        mobile_checkout(merchant, other, public)
         browser.close()
 
 

@@ -327,7 +327,7 @@ trait CatalogOperations
 
     public function availablePickupForProduct(int $id): array
     {
-        return $this->rows("SELECT l.id,l.name,l.address FROM products p
+        return $this->rows("SELECT l.id,l.name,l.address,l.opening_hours FROM products p
             JOIN shops s ON s.id=p.shop_id AND s.status='active'
             JOIN product_releases r ON r.id=p.release_id AND r.pickup=1
             JOIN pickup_locations l ON l.shop_id=p.shop_id AND l.enabled=1

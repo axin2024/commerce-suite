@@ -43,7 +43,7 @@ try {
             }
             foreach ([$north => '北仓河畔店', $pond => '池畔工房集市店'] as $merchant => $name) {
                 $warehouse = (int) $app->merchantWarehouses($merchant)[0]['id'];
-                $app->savePickupLocation($merchant, 0, $warehouse, 'STORE', $name, '演示园区 · ' . $name, true);
+                $app->savePickupLocation($merchant, 0, $warehouse, 'STORE', $name, '演示园区 · ' . $name, true, '周一至周日 10:00–20:00');
             }
             $bags = $app->createCategory($admin, '箱包');
             $home = $app->createCategory($admin, '家居');

@@ -505,6 +505,9 @@ try {
                     $nextParams = ['draft' => $draft];
                     if ($action === 'direct_quote') {
                         $mode = input('channel');
+                        if (!in_array($mode, ['web', 'store'], true)) {
+                            throw new RuleViolation('请选择可用的履约方式。');
+                        }
                         $location = $mode === 'store' && input('location') !== '' ? number('location') : null;
                         $checkoutOptions = ['channel' => $mode, 'location' => $location];
                         $delivery = checkoutDelivery($mode);
@@ -524,6 +527,9 @@ try {
                     $coupon = input('coupon') === '' ? null : number('coupon');
                     $points = input('points') === '' ? 0 : number('points', 0, Commerce::MAX_POINTS_PER_ORDER);
                     $channel = input('channel');
+                    if (!in_array($channel, ['web', 'store', 'mixed'], true)) {
+                        throw new RuleViolation('请选择可用的履约方式。');
+                    }
                     $locations = [];
                     if ($channel === 'store' || $channel === 'mixed') {
                         $submitted = $_POST['pickup_locations'] ?? [];
@@ -546,7 +552,8 @@ try {
                     if (!is_array($fulfillment) || count($fulfillment) > 30) {
                         throw new RuleViolation('商品履约方式无效。');
                     }
-                    $checkoutOptions = ['channel' => $channel, 'pickup_locations' => $locations, 'fulfillment' => $fulfillment,
+                    $checkoutOptions = ['channel' => $channel, 'pickup_locations' => $locations,
+                        'fulfillment' => array_filter($fulfillment, static fn(mixed $mode): bool => in_array($mode, ['web', 'store'], true)),
                         'coupon' => $coupon, 'loyalty' => ['spent' => $points]];
                     $delivery = checkoutDelivery($channel);
                     $_SESSION['quote'] = $app->quoteCart($id, $channel, '', $coupon, $locations, $points, $fulfillment, $delivery);
@@ -771,7 +778,7 @@ try {
                     break;
                 case 'pickup_location_save':
                     $app->savePickupLocation($id, number('pickup_location', 0), number('warehouse', 0),
-                        input('code'), input('name'), input('address'), input('enabled') === '1');
+                        input('code'), input('name'), input('address'), input('enabled') === '1', input('opening_hours'));
                     break;
                 case 'sku_unlist':
                     $app->unlistSku($id, number('product'));
@@ -972,9 +979,9 @@ try {
             $_SESSION['notice'] = '操作已保存。';
         } catch (RuleViolation $error) {
             $_SESSION['failure'] = $error->getMessage();
-            if ($error instanceof DeliveryAddressViolation && isset($delivery)) {
-                $_SESSION['checkout_delivery_error'] = ['page' => $next, 'field' => $error->field,
-                    'input' => array_filter($delivery, static fn(mixed $value): bool => !is_string($value) || strlen($value) <= 300),
+            if (isset($checkoutOptions)) {
+                $_SESSION['checkout_retry'] = ['page' => $next, 'field' => $error instanceof DeliveryAddressViolation ? $error->field : null,
+                    'input' => array_filter($delivery ?? [], static fn(mixed $value): bool => !is_string($value) || strlen($value) <= 300),
                     'options' => $checkoutOptions];
             }
         }
@@ -1150,6 +1157,12 @@ try {
     $cart = $role === 'guest' ? ($_SESSION['cart'] ?? []) : array_column($cartLines, 'quantity', 'product_id');
     if ($role === 'guest' && $page === 'cart') {
         $cartLines = $app->guestCartLines($cart);
+    }
+    $checkoutRetry = $_SESSION['checkout_retry'] ?? [];
+    if (($checkoutRetry['page'] ?? null) === $page) {
+        unset($_SESSION['checkout_retry']);
+    } else {
+        $checkoutRetry = [];
     }
     ob_start();
     require __DIR__ . '/../views/layout.php';

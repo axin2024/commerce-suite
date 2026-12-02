@@ -87,6 +87,7 @@ jobs:
           php tests/buyer_order_history.php
           php tests/buyer_delivery.php
           php tests/checkout_allocations.php
+          php tests/mixed_fulfillment.php
       - name: Run catalog channel HTTP checks
         env:
           COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4

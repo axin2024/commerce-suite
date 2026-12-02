@@ -16,11 +16,13 @@ $sku = (int)$app->catalog('NORTH-01')[0]['id'];
 $other = (int)$app->catalog('POND-01')[0]['id'];
 $shop = (int)$app->profile($pond)['shop_id'];
 $pickup = (int)$app->merchantPickupLocations($pond)[0]['id'];
-function fingerprint(PDO $db,string $table): string
+function fingerprint(PDO $db,string $table,array $columns): string
 {
-    if (!preg_match('/^\w+$/D',$table)) { throw new RuntimeException('Invalid fixture table'); }
+    foreach ([$table,...$columns] as $name) {
+        if (!preg_match('/^\w+$/D',$name)) { throw new RuntimeException('Invalid fixture identifier'); }
+    }
     $hashes = [];
-    foreach ($db->query("SELECT * FROM `$table`") as $row) { $hashes[] = hash('sha256',serialize($row)); }
+    foreach ($db->query('SELECT `'.implode('`,`',$columns)."` FROM `$table`") as $row) { $hashes[] = hash('sha256',serialize($row)); }
     sort($hashes,SORT_STRING);
     return hash('sha256',implode('',$hashes));
 }
@@ -35,7 +37,10 @@ if ($phase === 'seed') {
     $pending = $app->place($buyer,$quote['token']);
     $tables = [];
     foreach ($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
-        if ($table !== 'schema_migrations') { $tables[$table] = fingerprint($db,$table); }
+        if ($table !== 'schema_migrations') {
+            $columns = $db->query("SHOW COLUMNS FROM `$table`")->fetchAll(PDO::FETCH_COLUMN);
+            $tables[$table] = ['columns'=>$columns,'digest'=>fingerprint($db,$table,$columns)];
+        }
     }
     file_put_contents($manifest,json_encode(['tables'=>$tables,'paid'=>$paid,'pending'=>$pending,'amount'=>$quote['total']],JSON_THROW_ON_ERROR));
     echo 'V4 mixed paid order and unpaid reservation captured in '.count($tables)." table digests.\n";
@@ -43,8 +48,10 @@ if ($phase === 'seed') {
 }
 if (!in_array($phase,['resume','restored'],true)) { throw new RuntimeException('Unknown phase'); }
 $before = json_decode(file_get_contents($manifest),true,flags:JSON_THROW_ON_ERROR);
-foreach ($before['tables'] as $table=>$digest) {
-    if (fingerprint($db,$table) !== $digest) { throw new RuntimeException("Legacy records changed: $table"); }
+foreach ($before['tables'] as $table=>$snapshot) {
+    if (fingerprint($db,$table,$snapshot['columns']) !== $snapshot['digest']) {
+        throw new RuntimeException("Legacy records changed: $table");
+    }
 }
 assertSchemaReady($db);
 $sub = $app->rows("SELECT id FROM merchant_orders WHERE order_id=? AND fulfillment_channel='store'",[$before['paid']])[0]['id'];

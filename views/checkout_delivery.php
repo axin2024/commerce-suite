@@ -1,19 +1,17 @@
 <?php
 $addresses = array_filter($app->buyerAddresses($id), static fn(array $address): bool => (bool) $address['enabled']);
 $lastAddress = $addressQuote['shipping_address'] ?? null;
-$deliveryError = $_SESSION['checkout_delivery_error'] ?? [];
-unset($_SESSION['checkout_delivery_error']);
 $selectedAddress = $lastAddress ? $lastAddress['address_id'] : ($addresses ? reset($addresses)['id'] : null);
 if ($lastAddress && $selectedAddress !== null && !in_array($selectedAddress, array_column($addresses, 'id'), true)) {
     $selectedAddress = null;
 }
 $deliveryRegions = $app->deliveryRegions();
 $addressFields = $selectedAddress === null ? ($lastAddress ?? []) : [];
-$invalidAddressField = null;
-if (($deliveryError['page'] ?? '') === $page) {
-    $selectedAddress = null;
-    $invalidAddressField = $deliveryError['field'];
-    $addressFields = $deliveryError['input'];
+$invalidAddressField = $checkoutRetry['field'] ?? null;
+if ($checkoutRetry['input'] ?? []) {
+    $requested = $checkoutRetry['input']['id'] ?? $selectedAddress;
+    $selectedAddress = $invalidAddressField === null && in_array($requested, array_column($addresses, 'id'), true) ? $requested : null;
+    $addressFields = $selectedAddress === null ? $checkoutRetry['input'] : [];
 }
 $requireAddressFields = false;
 ?>

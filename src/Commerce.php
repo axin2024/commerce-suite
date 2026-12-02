@@ -905,8 +905,9 @@ final class Commerce
                 [$shop, $totals['total'], $totals['shipping'], $totals['freight_policy_revision_id'] ?? null, $mode, $order]);
             if (isset($totals['pickup'])) {
                 $location = $totals['pickup'];
-                $this->query('INSERT INTO order_pickups (merchant_order_id,pickup_location_id,location_name,location_address)
-                    VALUES (?,?,?,?)', [$merchantOrders[$group], $location['id'], $location['name'], $location['address']]);
+                $this->query('INSERT INTO order_pickups (merchant_order_id,pickup_location_id,location_name,location_address,opening_hours)
+                    VALUES (?,?,?,?,?)', [$merchantOrders[$group], $location['id'], $location['name'], $location['address'],
+                    $location['opening_hours'] ?? null]);
             }
         }
         foreach ($current['items'] as $product => $item) {

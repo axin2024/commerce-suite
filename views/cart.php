@@ -79,7 +79,7 @@
             if (($savedQuote['channel'] ?? null) === 'store' && !isset($savedQuote['pickup_locations'])) {
                 $savedQuote = null;
             }
-            $checkoutOptions = $_SESSION['checkout_delivery_error']['options'] ?? $savedQuote ?? [];
+            $checkoutOptions = $checkoutRetry['options'] ?? $savedQuote ?? [];
             $revisions = array_column($selected, 'revision', 'product_id');
             $coupons = $app->cartCoupons((int) $user['id'], $selected);
             $couponOptions = array_filter($coupons, static fn(array $coupon): bool => $coupon['status'] === 'available');
@@ -118,13 +118,18 @@
                 <?php endforeach; ?>
                 <p class="muted">请为含自提商品的店铺选择有货门店。</p>
             </fieldset><?php endif; ?>
-            <?php foreach (array_column($selected, 'shop_name', 'shop_id') as $shop => $name): ?>
+            <?php foreach (array_column($selected, 'shop_name', 'shop_id') as $shop => $name):
+                $shopPickupOptions = $pickupOptions[$shop] ?? [];
+                $pickupChoice = $checkoutOptions['pickup_locations'][$shop] ?? null;
+                $needsNewPickup = $pickupChoice !== null && !in_array($pickupChoice, array_column($shopPickupOptions, 'id'), true);
+                ?>
                 <label><?= e($name) ?>自提门店
-                    <select name="pickup_locations[<?= e($shop) ?>]">
-                        <option value=""><?= isset($pickupOptions[$shop]) ? '门店自提时选择' : '暂无可选门店' ?></option>
-                        <?php foreach ($pickupOptions[$shop] ?? [] as $location): ?>
-                            <option value="<?= e($location['id']) ?>"<?= ($checkoutOptions['pickup_locations'][$shop] ?? null) === $location['id'] ? ' selected' : '' ?>>
-                                <?= e($location['name']) ?> · <?= e($location['address']) ?></option>
+                    <select name="pickup_locations[<?= e($shop) ?>]"<?= $needsNewPickup ? ' aria-invalid="true"' : '' ?>>
+                        <option value=""><?= $needsNewPickup ? '原门店不可用，请重新选择' : ($shopPickupOptions ? '门店自提时选择' : '暂无可选门店') ?></option>
+                        <?php foreach ($shopPickupOptions as $location): ?>
+                            <option value="<?= e($location['id']) ?>"<?= $pickupChoice === $location['id'] ? ' selected' : '' ?>>
+                                <?= e($location['name']) ?> · <?= e($location['address']) ?>
+                                <?= $location['opening_hours'] ? ' · ' . e($location['opening_hours']) : '' ?></option>
                         <?php endforeach; ?>
                     </select>
                 </label>
@@ -233,6 +238,11 @@
                                 <small><?php if ($mixedQuote): ?>商品 <?= cash($groupGoods) ?> · 优惠 <?= cash($groupDiscount) ?> · <?php endif; ?>含运费 <?= cash($shopQuote['shipping']) ?></small>
                                 <?php if ($mixedQuote && $shopQuote['channel'] === 'store'): ?>
                                     <small><?= e($shopQuote['pickup']['name']) ?> · <?= e($shopQuote['pickup']['address']) ?></small>
+                                    <?php if (isset($shopQuote['pickup']['opening_hours'])): ?>
+                                        <small>营业时间 <?= e($shopQuote['pickup']['opening_hours']) ?></small>
+                                    <?php endif; ?>
+                                <?php elseif ($mixedQuote): ?>
+                                    <small>配送地址 <?= e($quote['destination']) ?></small>
                                 <?php endif; ?>
                             </div>
                         <?php endforeach; ?>
@@ -255,7 +265,11 @@
                 <?php if ($quote['channel'] === 'store'): ?>
                     <ul class="muted">
                         <?php foreach ($quote['shops'] as $totals): ?>
-                            <li><?= e($totals['pickup']['name']) ?> · <?= e($totals['pickup']['address']) ?></li>
+                            <li><?= e($totals['pickup']['name']) ?> · <?= e($totals['pickup']['address']) ?>
+                                <?php if (isset($totals['pickup']['opening_hours'])): ?>
+                                    · 营业时间 <?= e($totals['pickup']['opening_hours']) ?>
+                                <?php endif; ?>
+                            </li>
                         <?php endforeach; ?>
                     </ul>
                 <?php endif; ?>

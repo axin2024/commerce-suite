@@ -23,7 +23,7 @@ $merchantOrdersByOrder = [];
 if ($orders) {
     $orderIds = array_column($orders, 'id');
     $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
-    $merchantOrders = $app->rows("SELECT m.*,s.name,p.location_name,p.location_address,p.prepared_at,p.used_at,p.code_expires_at
+    $merchantOrders = $app->rows("SELECT m.*,s.name,p.location_name,p.location_address,p.opening_hours,p.prepared_at,p.used_at,p.code_expires_at
         FROM merchant_orders m JOIN shops s ON s.id=m.shop_id LEFT JOIN order_pickups p ON p.merchant_order_id=m.id
         WHERE m.order_id IN ($placeholders) ORDER BY m.id", $orderIds);
     foreach ($merchantOrders as $merchantOrder) {
@@ -137,12 +137,16 @@ foreach ($orders as $order) {
                 <?php if ($merchantOrder['tracking']): ?><p class="muted">履约单号 <?= e($merchantOrder['tracking']) ?></p><?php endif; ?>
                 <?php if ($merchantOrder['fulfillment_channel'] === 'web'):
                     ?><p class="muted">子订单 #<?= e($merchantOrder['id']) ?> · 含运费 <?= cash($merchantOrder['shipping']) ?></p><?php
+                    ?><p class="muted">配送地址 <?= e($order['destination']) ?></p><?php
                     $parcels = $app->shipments((int) $merchantOrder['id']);
                     require __DIR__ . '/shipment_list.php';
                 endif; ?>
                 <?php if ($merchantOrder['location_name']): ?>
                     <p class="muted">子订单 #<?= e($merchantOrder['id']) ?> · <?= e($merchantOrder['location_name']) ?>
                         · <?= e($merchantOrder['location_address']) ?></p>
+                    <?php if ($merchantOrder['opening_hours']): ?>
+                        <p class="muted">营业时间 <?= e($merchantOrder['opening_hours']) ?></p>
+                    <?php endif; ?>
                     <?php if ($merchantOrder['used_at']): ?>
                         <p class="muted">已提货 <?= e($merchantOrder['used_at']) ?> UTC</p>
                     <?php elseif ($merchantOrder['status'] === 'ready' && $merchantOrder['prepared_at']): ?>
