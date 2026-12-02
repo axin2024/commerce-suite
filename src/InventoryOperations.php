@@ -101,8 +101,9 @@ trait InventoryOperations
         });
     }
 
-    private function allocateWarehouses(int $product, int $quantity, ?int $pickupWarehouse, bool $lock): array
+    private function allocateWarehouses(int $product, int $quantity, ?int $pickupWarehouse, bool $lock, array $alreadyAllocated = []): array
     {
+        $requested = $quantity;
         $stock = $this->rows("SELECT b.warehouse_id,b.stock-b.reserved AS available FROM warehouse_stock b
             JOIN warehouses w ON w.id=b.warehouse_id WHERE b.product_id=?"
             . ($pickupWarehouse === null ? '' : ' AND b.warehouse_id=?')
@@ -110,7 +111,7 @@ trait InventoryOperations
             $pickupWarehouse === null ? [$product] : [$product, $pickupWarehouse]);
         $allocation = [];
         foreach ($stock as $balance) {
-            $take = min($quantity, (int) $balance['available']);
+            $take = min($quantity, (int) $balance['available'] - ($alreadyAllocated[$balance['warehouse_id']] ?? 0));
             if ($take > 0) {
                 $allocation[(int) $balance['warehouse_id']] = $take;
                 $quantity -= $take;
@@ -119,7 +120,7 @@ trait InventoryOperations
                 return $allocation;
             }
         }
-        throw new RuleViolation('选定履约方式的仓库库存不足，请调整数量或渠道。');
+        throw new RuleViolation('选定履约方式的仓库库存不足，当前这行最多可购 ' . ($requested - $quantity) . ' 件，请调整数量或渠道。');
     }
 
     private function reserveInventory(int $item, int $product, array $allocation): void

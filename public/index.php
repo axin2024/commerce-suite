@@ -160,6 +160,8 @@ function redirect(string $page, array $params = []): never
 function loginAs(Commerce $app, array $user): void
 {
     $cart = $_SESSION['cart'] ?? [];
+    $cartToken = $_SESSION['cart_import_token'] ?? null;
+    $cartSelections = $_SESSION['cart_selections'] ?? [];
     $direct = $_SESSION['direct_intent'] ?? null;
     $visitor = $_SESSION['venue_visitor'] ?? null;
     session_regenerate_id(true);
@@ -171,6 +173,8 @@ function loginAs(Commerce $app, array $user): void
     }
     if ($user['role'] === 'buyer' && $cart) {
         $_SESSION['cart'] = $cart;
+        $_SESSION['cart_import_token'] = $cartToken ?? bin2hex(random_bytes(16));
+        $_SESSION['cart_selections'] = $cartSelections;
     }
     if ($user['role'] === 'buyer' && $direct && $direct['expires'] > time()) {
         try {
@@ -254,11 +258,11 @@ try {
         procurementAwardHttp($app,$id,$role);
     }
     if ($role === 'buyer' && isset($_SESSION['cart'])) {
-        $skipped = $app->importSessionCart($id, $_SESSION['cart']);
-        unset($_SESSION['cart'], $_SESSION['quote']);
-        if ($skipped) {
-            $_SESSION['notice'] = "$skipped 种商品未合并。购物车最多容纳 30 种 SKU，已移除的商品也无法合并。";
-        }
+        $skipped = $app->importSessionCart($id, $_SESSION['cart'], $_SESSION['cart_import_token'] ?? null, $_SESSION['cart_selections'] ?? []);
+        unset($_SESSION['cart'], $_SESSION['cart_import_token'], $_SESSION['cart_selections'], $_SESSION['quote']);
+        $_SESSION['notice'] ??= $skipped
+            ? "游客购物车已合并。另有 $skipped 行未合并，请检查是否超过 30 行、商品已移除或与预售批次冲突。"
+            : '游客购物车已合并，请核对各行数量。';
     }
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -467,7 +471,14 @@ try {
                         $_SESSION['notice'] = '已移入收藏夹。';
                         redirect('cart');
                     }
-                    $qty = input('remove') === '1' ? 0 : number('quantity', 0, 99);
+                    $qty = input('remove') === '1' ? 0 : number('quantity', 0);
+                    $preference = input('preference') ?: 'auto';
+                    $oldPreference = input('old_preference') ?: $preference;
+                    foreach ([$preference, $oldPreference] as $mode) {
+                        if (!in_array($mode, ['auto', 'web', 'store'], true)) {
+                            throw new RuleViolation('请选择有效的履约偏好。');
+                        }
+                    }
                     $selected = $revision === '' || input('selected') === '1';
                     $batch = input('preorder_batch') === '' ? null : number('preorder_batch');
                     if ($role === 'guest') {
@@ -475,23 +486,40 @@ try {
                             throw new RuleViolation('请先登录后预订。');
                         }
                         $cart = $_SESSION['cart'] ?? [];
+                        $selections = $_SESSION['cart_selections'] ?? [];
+                        $key = Commerce::cartLineKey($productId, $preference);
+                        $oldKey = Commerce::cartLineKey($productId, $oldPreference);
                         if ($qty === 0) {
-                            unset($cart[$productId]);
+                            unset($cart[$oldKey]);
+                            unset($selections[$oldKey]);
                         } else {
-                            $sku = $app->guestCartLines([$productId => $qty])[0] ?? null;
-                            if (!$sku || !$sku['on_sale']) {
-                                throw new RuleViolation('该商品目前不可加入购物车。');
+                            if ($qty > 99 && $qty !== ($cart[$oldKey] ?? null)) {
+                                throw new RuleViolation('每种 SKU 单次购买数量须为 1–99。');
                             }
-                            if (!isset($cart[$productId]) && count($cart) >= 30) {
-                                throw new RuleViolation('购物车最多容纳 30 种 SKU。');
+                            $sku = $app->catalogProduct($productId);
+                            if (!$sku || ($preference !== 'auto' && !$sku[$preference === 'web' ? 'delivery' : 'pickup'])) {
+                                throw new RuleViolation('该商品或履约方式目前不可加入购物车。');
                             }
-                            if ($qty > ($cart[$productId] ?? 0)) { $app->recordVenueCart(null,$visitor,$productId); }
-                            $cart[$productId] = $qty;
+                            if (!isset($cart[$key]) && !isset($cart[$oldKey]) && count($cart) >= 30) {
+                                throw new RuleViolation('购物车最多容纳 30 行。');
+                            }
+                            if ($qty > ($cart[$oldKey] ?? 0)) { $app->recordVenueCart(null,$visitor,$productId); }
+                            $guestSelected = input('old_preference') === '' || input('selected') === '1';
+                            if ($oldKey !== $key) {
+                                unset($cart[$oldKey]);
+                                unset($selections[$oldKey]);
+                                $qty += $cart[$key] ?? 0;
+                                $guestSelected = $guestSelected || (isset($cart[$key]) && ($selections[$key] ?? true));
+                            }
+                            $cart[$key] = $qty;
+                            $selections[$key] = $guestSelected;
                         }
                         $_SESSION['cart'] = $cart;
+                        $_SESSION['cart_selections'] = $selections;
+                        $_SESSION['cart_import_token'] ??= bin2hex(random_bytes(16));
                         break;
                     }
-                    $app->setCartLine($id, $productId, $qty, $selected, $revision === '' ? null : $revision, $batch);
+                    $app->setCartLine($id, $productId, $qty, $selected, $revision === '' ? null : $revision, $batch, $preference);
                     break;
                 case 'direct_start':
                     $product = number('product');
@@ -1178,9 +1206,9 @@ try {
         }
     }
     $cartLines = $role === 'buyer' ? $app->cartLines($id) : [];
-    $cart = $role === 'guest' ? ($_SESSION['cart'] ?? []) : array_column($cartLines, 'quantity', 'product_id');
+    $cart = $role === 'guest' ? ($_SESSION['cart'] ?? []) : array_column($cartLines, 'quantity', 'cart_key');
     if ($role === 'guest' && $page === 'cart') {
-        $cartLines = $app->guestCartLines($cart);
+        $cartLines = $app->guestCartLines($cart, $_SESSION['cart_selections'] ?? []);
     }
     $checkoutRetry = $_SESSION['checkout_retry'] ?? [];
     if (($checkoutRetry['page'] ?? null) === $page) {

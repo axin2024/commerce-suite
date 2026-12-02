@@ -7,18 +7,18 @@
     foreach ($cartLines as $line) {
         $linesByShop[$line['shop_id']][] = $line;
     }
-    $selected = array_filter($cartLines, static fn(array $line): bool => (bool) ($line['selected'] ?? true));
+    $selected = array_filter($cartLines, static fn(array $line): bool => $line['on_sale'] && ($line['selected'] ?? true));
     $selectedUnits = array_sum(array_column($selected, 'quantity'));
     $selectedSubtotal = array_sum(array_map(static fn(array $line): int => $line['price'] * $line['quantity'], $selected));
     ?>
     <div class="cart-layout">
         <div>
             <h2>购物车商品</h2>
-            <p class="muted">已选 <?= e($selectedUnits) ?> 件 · <?= count($linesByShop) ?> 家店铺 · 商品标价小计 <?= cash($selectedSubtotal) ?></p>
+            <p class="muted">已选 <?= e($selectedUnits) ?> 件 · <?= count(array_unique(array_column($selected, 'shop_id'))) ?> 家店铺 · 商品标价小计 <?= cash($selectedSubtotal) ?></p>
             <?php foreach ($linesByShop as $shopId => $shopLines): ?>
             <section class="panel cart-shop" aria-labelledby="shop-<?= e($shopId) ?>">
                 <h3 id="shop-<?= e($shopId) ?>"><?= e($shopLines[0]['shop_name']) ?></h3>
-                <?php foreach ($shopLines as $line): ?>
+                <?php foreach ($shopLines as $line): $buyable = max(0, min(99, (int) $line['available'])); ?>
                 <div class="cart-line">
                     <?php $photo = catalogDemoPhoto($line); ?>
                     <?php if ($line['cover_media_id']): ?>
@@ -32,9 +32,9 @@
                         <?php if ($line['on_sale']): ?><a class="cart-line-title" href="<?= e(catalogProductUrl((int) $line['product_id'])) ?>"><?= e($line['name']) ?></a>
                         <?php else: ?><strong><?= e($line['name']) ?></strong><?php endif; ?>
                         <div class="muted"><?= e(implode(' · ', array_filter([$line['color'], $line['size'], $line['sku']]))) ?></div>
-                        <div class="cart-line-price"><strong><?= cash($line['price'] * $line['quantity']) ?></strong>
+                        <?php if ($line['on_sale']): ?><div class="cart-line-price"><strong><?= cash($line['price'] * $line['quantity']) ?></strong>
                             <?php if ($line['quantity'] > 1): ?><small>单件 <?= cash($line['price']) ?></small><?php endif; ?>
-                        </div>
+                        </div><?php endif; ?>
                         <?php if (!empty($line['preorder_code'])): ?>
                             <div class="muted">预售 <?= e($line['preorder_code']) ?> · 预计 <?= e($line['expected_on']) ?> 到货</div>
                             <?php $preorderStock = match ($line['preorder_state']) {
@@ -43,24 +43,33 @@
                                 default => '待到货 · 预售剩余 ' . max(0, $line['available']) . ' 件',
                             }; require __DIR__ . '/preorder_terms.php'; ?>
                         <?php endif; ?>
-                        <?php if (!$line['on_sale'] || $line['available'] < $line['quantity']): ?>
-                            <div class="muted"><?= $line['on_sale'] ? (!empty($line['preorder_code']) ? '预售剩余额度不足' : '可用库存不足') : '暂停销售' ?></div>
+                        <?php if (!$line['on_sale']): ?>
+                            <p class="muted">商品已失效 · 原数量 <?= e($line['quantity']) ?> 件</p>
+                        <?php elseif ($buyable < $line['quantity']): ?>
+                            <p class="muted">需求 <?= e($line['quantity']) ?> 件，当前最多可购 <?= e($buyable) ?> 件。请修改数量或取消勾选。</p>
                         <?php endif; ?>
                     </div>
                     <div class="cart-line-controls">
                     <?php form('cart'); echo field('product', $line['product_id']); ?>
                     <?php if ($role === 'buyer'): ?>
                         <?= field('revision', $line['revision']) ?>
+                    <?php else: ?>
+                        <?= field('old_preference', $line['fulfillment_preference']) ?>
+                    <?php endif; ?>
+                    <?php if ($line['on_sale']): ?>
                         <label class="inline"><input type="checkbox" name="selected" value="1"<?= $line['selected'] ? ' checked' : '' ?>>参加结算</label>
+                    <?php $cartPreference = $line['fulfillment_preference']; $cartSku = $line; require __DIR__ . '/cart_preference.php'; ?>
+                    <div class="inline">
+                        <input type="number" min="0" max="<?= e(max(99, $line['quantity'])) ?>" name="quantity" value="<?= e($line['quantity']) ?>" aria-label="购买数量，填 0 移除" required>
+                        <button class="secondary">更新</button>
+                    </div>
                     <?php endif; ?>
                     <div class="inline">
-                        <input type="number" min="0" max="99" name="quantity" value="<?= e($line['quantity']) ?>" aria-label="购买数量，填 0 移除" required>
-                        <button class="secondary">更新</button>
                         <button class="secondary" name="remove" value="1" formnovalidate>移除</button>
+                        <?php if ($role === 'buyer'): ?>
+                            <button class="secondary" name="favorite" value="1" formnovalidate>移入收藏</button>
+                        <?php endif; ?>
                     </div>
-                    <?php if ($role === 'buyer'): ?>
-                        <button class="secondary" name="favorite" value="1" formnovalidate>移入收藏</button>
-                    <?php endif; ?>
                     </form>
                     </div>
                 </div>
@@ -74,8 +83,10 @@
                 <dl class="totals cart-guest-totals">
                     <dt>商品小计</dt><dd><strong><?= cash($selectedSubtotal) ?></strong></dd>
                 </dl>
-                <p>登录后可选择履约方式并查看各店运费。购物车会合并到买家账号，账号已有商品保留原数量和勾选状态。</p>
+                <p>登录后，同商品且履约偏好相同的数量会相加。请核对合并结果和各店运费。</p>
                 <a class="button" href="/?page=account">登录或注册买家账号</a>
+            <?php elseif (!$selected): ?>
+                <p>请勾选可结算商品。</p>
             <?php else: ?>
             <?php
             $savedQuote = $_SESSION['quote'] ?? null;
@@ -83,13 +94,21 @@
                 $savedQuote = null;
             }
             $checkoutOptions = $checkoutRetry['options'] ?? $savedQuote ?? [];
-            $revisions = array_column($selected, 'revision', 'product_id');
+            $revisions = array_column($selected, 'revision', 'cart_key');
+            ksort($revisions, SORT_NATURAL);
+            $overStock = array_filter($selected, static fn(array $line): bool => $line['quantity'] > min(99, $line['available']));
             $coupons = $app->cartCoupons((int) $user['id'], $selected);
             $couponOptions = array_filter($coupons, static fn(array $coupon): bool => $coupon['status'] === 'available');
             $usableCoupons = array_column(array_filter($couponOptions, static fn(array $coupon): bool => $coupon['cart_reason'] === null), 'id');
             $quotedCoupon = $savedQuote['coupon'] ?? null;
-            $quote = empty($savedQuote['requires_refresh']) && ($savedQuote['cart_revisions'] ?? null) === $revisions
+            $quote = !$overStock && empty($savedQuote['requires_refresh']) && ($savedQuote['cart_revisions'] ?? null) === $revisions
                 && ($quotedCoupon === null || in_array($quotedCoupon, $usableCoupons, true)) ? $savedQuote : null;
+            $preferredModes = array_unique(array_map(static fn(array $line): string => $line['fulfillment_preference'] === 'auto'
+                ? ($line['delivery'] ? 'web' : 'store') : $line['fulfillment_preference'], $selected));
+            $chosenChannel = $checkoutOptions['channel'] ?? (count($preferredModes) > 1 ? 'mixed' : reset($preferredModes));
+            if ($chosenChannel === 'mixed' && count($selected) === 1) {
+                $chosenChannel = reset($preferredModes);
+            }
             $loyaltyPolicy = $app->loyaltyPolicy();
             $pickupOptions = [];
             foreach ($app->checkoutPickupLocations((int) $user['id']) as $location) {
@@ -102,20 +121,24 @@
             <?php form('quote'); ?>
             <label>履约方式<select name="channel">
                 <option value="web">快递配送</option>
-                <option value="store"<?= ($checkoutOptions['channel'] ?? '') === 'store' ? ' selected' : '' ?>>门店自提</option>
-                <?php if (count($selected) > 1): ?><option value="mixed"<?= ($checkoutOptions['channel'] ?? '') === 'mixed' ? ' selected' : '' ?>>配送与自提一起结算</option><?php endif; ?>
+                <option value="store"<?= $chosenChannel === 'store' ? ' selected' : '' ?>>门店自提</option>
+                <?php if (count($selected) > 1): ?><option value="mixed"<?= $chosenChannel === 'mixed' ? ' selected' : '' ?>>配送与自提一起结算</option><?php endif; ?>
             </select></label>
             <?php $addressQuote = $savedQuote; require __DIR__ . '/checkout_delivery.php'; ?>
             <?php if (count($selected) > 1): ?><fieldset class="cart-line-fulfillment storefront-group">
                 <legend>逐件选择履约方式</legend>
                 <?php foreach ($selected as $line):
-                    $productId = $line['product_id'];
-                    $mode = $checkoutOptions['fulfillment'][$productId] ?? ($line['delivery'] ? 'web' : 'store'); ?>
-                    <label><?= e($line['name']) ?> · <?= e($line['sku']) ?>
-                        <select name="fulfillment[<?= e($productId) ?>]">
-                            <?php if ($line['delivery']): ?><option value="web"<?= $mode === 'web' ? ' selected' : '' ?>>快递配送</option><?php endif; ?>
-                            <?php if ($line['pickup']): ?><option value="store"<?= $mode === 'store' ? ' selected' : '' ?>>门店自提</option><?php endif; ?>
-                            <?php if (!$line['delivery'] && !$line['pickup']): ?><option value="">商品暂不可结算</option><?php endif; ?>
+                    $key = $line['cart_key'];
+                    $preference = $line['fulfillment_preference'];
+                    $mode = $preference === 'auto' ? ($checkoutOptions['fulfillment'][$key] ?? ($line['delivery'] ? 'web' : 'store')) : $preference;
+                    $canDeliver = $line['delivery'] && $preference !== 'store';
+                    $canPickup = $line['pickup'] && $preference !== 'web';
+                    $caption = $preference === 'auto' ? '' : ($preference === 'web' ? ' · 配送行' : ' · 自提行'); ?>
+                    <label><?= e($line['name']) ?> · <?= e($line['sku'] . $caption) ?>
+                        <select name="fulfillment[<?= e($key) ?>]">
+                            <?php if ($canDeliver): ?><option value="web"<?= $mode === 'web' ? ' selected' : '' ?>>快递配送</option><?php endif; ?>
+                            <?php if ($canPickup): ?><option value="store"<?= $mode === 'store' ? ' selected' : '' ?>>门店自提</option><?php endif; ?>
+                            <?php if (!$canDeliver && !$canPickup): ?><option value="">请修改该商品的履约偏好</option><?php endif; ?>
                         </select>
                     </label>
                 <?php endforeach; ?>

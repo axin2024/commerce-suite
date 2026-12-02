@@ -15,12 +15,12 @@ trait BuyerFavorites
         $this->actor($buyer, 'buyer');
         $this->transaction(function () use ($buyer, $product, $revision): void {
             $this->lockCart($buyer);
-            $line = $this->one('SELECT revision FROM cart_lines WHERE buyer_id=? AND product_id=?', [$buyer, $product]);
-            if (!$line || $line['revision'] !== $revision) {
+            $line = $this->one('SELECT revision FROM cart_lines WHERE buyer_id=? AND product_id=? AND revision=?', [$buyer, $product, $revision]);
+            if (!$line) {
                 throw new RuleViolation('购物车已在其他页面更新，请刷新后重试。');
             }
             $this->storeFavorite($buyer, $product, true);
-            $this->query('DELETE FROM cart_lines WHERE buyer_id=? AND product_id=?', [$buyer, $product]);
+            $this->query('DELETE FROM cart_lines WHERE buyer_id=? AND product_id=? AND revision=?', [$buyer, $product, $revision]);
         });
     }
 

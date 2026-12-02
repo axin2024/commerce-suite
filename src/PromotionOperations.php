@@ -139,7 +139,7 @@ trait PromotionOperations
             if (!$line['on_sale'] || $line['available'] < $line['quantity']) {
                 continue;
             }
-            $items[$line['product_id']] = [
+            $items[$line['cart_key'] ?? $line['product_id']] = [
                 'shop' => (int) $line['shop_id'],
                 'category_id' => $line['category_id'] === null ? null : (int) $line['category_id'],
                 'quantity' => (int) $line['quantity'], 'list_price' => (int) $line['price'],

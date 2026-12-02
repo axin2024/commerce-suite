@@ -263,11 +263,10 @@ buyer.submit(catalog_a, "cart", product=part_a, quantity=1)
 guest_cart.login("buyer")
 merged = guest_cart.load("/?page=cart")
 assert "湖蓝陶瓷早餐杯" in merged and len(forms(merged, "quote")) == 1
-for line in forms(merged, "cart"):
-    assert 'name="quantity" value="1"' in line
-assert len(forms(merged, "cart")) == 2
+merged_lines = {extract(line, "product"): extract(line, "quantity") for line in forms(merged, "cart")}
+assert merged_lines == {part_a: "3", part_b: "1"}
 assert len(forms(buyer.load("/?page=cart"), "cart")) == 2
-print("Guest cart web flow passed: anonymous isolation, account merge, and existing quantity preservation.")
+print("Guest cart web flow passed: anonymous isolation and addition of matching quantities after sign-in.")
 coupon = extract(buyer.load(catalog_a), "promotion")
 assert "优惠券已领取" in buyer.submit(catalog_a, "claim_coupon", promotion=coupon)
 assert "该优惠券已领取" in buyer.submit(catalog_a, "claim_coupon", promotion=coupon)
@@ -583,7 +582,7 @@ variant_quote = buyer.submit("/?page=cart", "quote", channel="store", **pickup_c
 owner.submit("/?page=merchant", "sku_unlist", product=variant_product)
 blocked = buyer.submit("/?page=cart", "place", token=extract(variant_quote, "token"))
 assert not forms(blocked, "place")
-assert "商品已下架" in blocked
+assert "购物车内容已变化" in blocked and "商品已失效" in blocked
 assert "当前没有符合条件的商品" in buyer.load(listing)
 try:
     buyer.load(f"/?page=product&product={variant_product}")

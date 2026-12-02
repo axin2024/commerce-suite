@@ -729,8 +729,8 @@ $app->setCartLine($buyer, $a, 1, true);
 denied(fn() => $app->place($buyer, $cartQuote['token'], requireCartQuote: true), 'reinserted line retains no stale quote');
 same(1, $app->importSessionCart($buyer, [$a => 3, $b => 5, PHP_INT_MAX => 1]),
     'a vanished guest SKU is reported without discarding existing cart lines');
-same([1, 2], array_map('intval', array_column($app->cartLines($buyer), 'quantity')),
-    'legacy session merge preserves existing persistent cart');
+same([4, 7], array_map('intval', array_column($app->cartLines($buyer), 'quantity')),
+    'legacy session quantities are added to the matching persistent cart lines');
 $app->importSessionCart($otherBuyer, [$b => 1]);
 same([$b], array_map('intval', array_column($app->cartLines($otherBuyer), 'product_id')), 'legacy cart copied once');
 $app->setCartLine($otherBuyer, $b, 1, false);

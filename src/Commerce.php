@@ -411,66 +411,124 @@ final class Commerce
             FROM ledger WHERE shop_id=? ORDER BY id DESC LIMIT 100', [$actor['shop_id']]);
     }
 
+    private const CART_ON_SALE = "p.status='active' AND s.status='active' AND r.id IS NOT NULL
+        AND (c.fulfillment_preference='auto' OR (c.fulfillment_preference='web' AND r.delivery)
+            OR (c.fulfillment_preference='store' AND r.pickup))
+        AND (b.id IS NULL OR (b.state='open' AND b.closes_at>UTC_TIMESTAMP()))";
+    private const CART_PICKUP_STOCK = 'COALESCE((SELECT MAX(w.stock-w.reserved) FROM pickup_locations l
+        JOIN warehouse_stock w ON w.warehouse_id=l.warehouse_id AND w.product_id=p.id
+        WHERE l.shop_id=p.shop_id AND l.enabled=1),0)';
+
+    public static function cartLineKey(int $product, string $preference): int|string
+    {
+        return $preference === 'auto' ? $product : "$product:$preference";
+    }
+
+    private static function cartLineProduct(int|string $key): int
+    {
+        if (is_int($key) && $key > 0) {
+            return $key;
+        }
+        if (is_string($key) && preg_match('/^([1-9][0-9]*):(web|store)$/D', $key, $parts)
+            && (string) (int) $parts[1] === $parts[1]) {
+            return (int) $parts[1];
+        }
+        throw new RuleViolation('购物车中的商品无效，请刷新。');
+    }
+
     public function cartLines(int $buyer): array
     {
         $this->actor($buyer, 'buyer');
-        return $this->rows("SELECT c.product_id,c.quantity,c.selected,c.revision,p.sku,p.name,p.price,p.shop_id,
+        $lines = $this->rows("SELECT c.product_id,c.quantity,c.selected,c.revision,c.fulfillment_preference,
+            p.sku,p.name,p.price,p.shop_id,
             r.color,r.size,r.category_id,r.member_price,r.delivery,r.pickup,s.name AS shop_name,b.code AS preorder_code,b.expected_on,
             media.id AS cover_media_id,
             CASE WHEN b.state='open' AND b.closes_at<=UTC_TIMESTAMP() THEN 'closed' ELSE b.state END AS preorder_state,
-            CASE WHEN b.id IS NULL THEN p.stock-p.reserved ELSE b.quota-b.held-b.sold END AS available,
-            (p.status='active' AND s.status='active' AND r.id IS NOT NULL
-                AND (b.id IS NULL OR (b.state='open' AND b.closes_at>UTC_TIMESTAMP()))) AS on_sale
+            CASE WHEN b.id IS NOT NULL THEN b.quota-b.held-b.sold
+                WHEN c.fulfillment_preference='store' OR (c.fulfillment_preference='auto' AND NOT r.delivery)
+                    THEN " . self::CART_PICKUP_STOCK . " ELSE p.stock-p.reserved END AS available,
+            (" . self::CART_ON_SALE . ") AS on_sale
             FROM cart_lines c JOIN products p ON p.id=c.product_id JOIN shops s ON s.id=p.shop_id
             LEFT JOIN product_releases r ON r.id=p.release_id
             LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
             LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
             LEFT JOIN preorder_batches b ON b.id=c.preorder_batch_id
-            WHERE c.buyer_id=? ORDER BY c.product_id", [$buyer]);
-    }
-
-    public function guestCartLines(array $cart): array
-    {
-        if (!$cart) {
-            return [];
-        }
-        $placeholders = implode(',', array_fill(0, count($cart), '?'));
-        $lines = $this->rows("SELECT p.id AS product_id,p.sku,p.name,p.price,p.shop_id,p.stock-p.reserved AS available,
-            r.color,r.size,s.name AS shop_name,media.id AS cover_media_id,(p.status='active' AND s.status='active') AS on_sale
-            FROM products p JOIN shops s ON s.id=p.shop_id JOIN product_releases r ON r.id=p.release_id
-            LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
-            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
-            WHERE p.id IN ($placeholders) ORDER BY p.id", array_keys($cart));
+            WHERE c.buyer_id=? ORDER BY c.product_id,c.fulfillment_preference", [$buyer]);
         foreach ($lines as &$line) {
-            $line['quantity'] = $cart[$line['product_id']];
+            $line['cart_key'] = self::cartLineKey((int) $line['product_id'], $line['fulfillment_preference']);
         }
         unset($line);
         return $lines;
     }
 
+    public function guestCartLines(array $cart, array $selections = []): array
+    {
+        if (!$cart) {
+            return [];
+        }
+        $products = array_values(array_unique(array_map(self::cartLineProduct(...), array_keys($cart))));
+        $placeholders = implode(',', array_fill(0, count($products), '?'));
+        $skus = $this->rows("SELECT p.id AS product_id,p.sku,p.name,p.price,p.shop_id,p.stock-p.reserved AS available,
+            " . self::CART_PICKUP_STOCK . " AS pickup_stock,
+            r.color,r.size,r.delivery,r.pickup,s.name AS shop_name,media.id AS cover_media_id,
+            (p.status='active' AND s.status='active' AND r.id IS NOT NULL) AS on_sale
+            FROM products p JOIN shops s ON s.id=p.shop_id LEFT JOIN product_releases r ON r.id=p.release_id
+            LEFT JOIN product_release_media cover ON cover.release_id=r.id AND cover.position=1
+            LEFT JOIN storefront_media media ON media.id=cover.media_id AND media.shop_id=p.shop_id
+            WHERE p.id IN ($placeholders)", $products);
+        $bySku = array_column($skus, null, 'product_id');
+        $lines = [];
+        ksort($cart, SORT_NATURAL);
+        foreach ($cart as $key => $quantity) {
+            $product = self::cartLineProduct($key);
+            if (isset($bySku[$product])) {
+                $preference = is_int($key) ? 'auto' : explode(':', $key, 2)[1];
+                $line = $bySku[$product];
+                if (($preference === 'store' && !$line['pickup']) || ($preference === 'web' && !$line['delivery'])) {
+                    $line['on_sale'] = 0;
+                }
+                if ($preference === 'store' || ($preference === 'auto' && !$line['delivery'])) {
+                    $line['available'] = $line['pickup_stock'];
+                }
+                $lines[] = $line + ['quantity' => $quantity, 'cart_key' => $key, 'selected' => $selections[$key] ?? true,
+                    'fulfillment_preference' => $preference];
+            }
+        }
+        return $lines;
+    }
+
     public function setCartLine(
         int $buyer, int $product, int $quantity, bool $selected, ?string $revision = null, ?int $preorderBatch = null,
+        string $preference = 'auto',
     ): void {
         $this->actor($buyer, 'buyer');
-        if ($quantity < 0 || $quantity > 99) {
-            throw new RuleViolation('每种 SKU 的购买数量须为 1–99。');
+        if (!in_array($preference, ['auto', 'web', 'store'], true)) {
+            throw new RuleViolation('请选择有效的履约偏好。');
         }
-        $this->transaction(function () use ($buyer, $product, $quantity, $selected, $revision, $preorderBatch): void {
+        $this->transaction(function () use ($buyer, $product, $quantity, $selected, $revision, $preorderBatch, $preference): void {
             $this->lockCart($buyer);
-            $line = $this->one('SELECT revision,quantity,preorder_batch_id FROM cart_lines WHERE buyer_id=? AND product_id=?', [$buyer, $product]);
-            if ($revision !== null && ($line['revision'] ?? null) !== $revision) {
+            $line = $this->one('SELECT revision,quantity,selected,preorder_batch_id,fulfillment_preference FROM cart_lines
+                WHERE buyer_id=? AND product_id=? AND ' . ($revision === null ? 'fulfillment_preference=?' : 'revision=?'),
+                [$buyer, $product, $revision ?? $preference]);
+            if ($revision !== null && !$line) {
                 throw new RuleViolation('购物车已在其他页面更新，请刷新后重试。');
             }
             if ($quantity === 0) {
-                $this->query('DELETE FROM cart_lines WHERE buyer_id=? AND product_id=?', [$buyer, $product]);
+                if ($line) {
+                    $this->query('DELETE FROM cart_lines WHERE buyer_id=? AND product_id=? AND revision=?', [$buyer, $product, $line['revision']]);
+                }
                 return;
             }
-            if ($revision === null) {
-                $availability = $this->one("SELECT p.id FROM products p JOIN shops s ON s.id=p.shop_id
-                    WHERE p.id=? AND p.status='active' AND s.status='active'", [$product]);
-                if (!$availability) {
-                    throw new RuleViolation('该商品目前不可加入购物车。');
+            if ($quantity < 0 || ($quantity > 99 && $quantity !== ($line['quantity'] ?? null))) {
+                throw new RuleViolation('每种 SKU 单次购买数量须为 1–99。');
+            }
+            if ($revision === null || $preference !== $line['fulfillment_preference']) {
+                $sku = $this->catalogProduct($product);
+                if (!$sku || ($preference !== 'auto' && !$sku[$preference === 'web' ? 'delivery' : 'pickup'])) {
+                    throw new RuleViolation('该商品或履约方式目前不可加入购物车。');
                 }
+            }
+            if ($revision === null) {
                 if ($preorderBatch !== null) {
                     $this->selectPreorder($product, $preorderBatch, $quantity, false);
                 }
@@ -480,40 +538,79 @@ final class Commerce
             if (!$line) {
                 $count = (int) $this->one('SELECT COUNT(*) AS total FROM cart_lines WHERE buyer_id=?', [$buyer])['total'];
                 if ($count >= 30) {
-                    throw new RuleViolation('购物车最多容纳 30 种 SKU。');
+                    throw new RuleViolation('购物车最多容纳 30 行。');
                 }
-                $this->query('INSERT INTO cart_lines (buyer_id,product_id,quantity,selected,revision,preorder_batch_id) VALUES (?,?,?,?,?,?)',
-                    [$buyer, $product, $quantity, (int) $selected, bin2hex(random_bytes(16)), $preorderBatch]);
+                $this->query('INSERT INTO cart_lines (buyer_id,product_id,quantity,selected,revision,preorder_batch_id,fulfillment_preference)
+                    VALUES (?,?,?,?,?,?,?)', [$buyer, $product, $quantity, (int) $selected, bin2hex(random_bytes(16)), $preorderBatch, $preference]);
                 $this->recordVenueCart($buyer,null,$product);
                 return;
             }
-            $this->query('UPDATE cart_lines SET quantity=?,selected=?,revision=?,preorder_batch_id=? WHERE buyer_id=? AND product_id=?',
-                [$quantity, (int) $selected, bin2hex(random_bytes(16)), $preorderBatch, $buyer, $product]);
+            if ($preference !== $line['fulfillment_preference']) {
+                $target = $this->one('SELECT quantity,selected,revision,preorder_batch_id FROM cart_lines
+                    WHERE buyer_id=? AND product_id=? AND fulfillment_preference=?', [$buyer, $product, $preference]);
+                if ($target) {
+                    if ($target['preorder_batch_id'] !== $preorderBatch) {
+                        throw new RuleViolation('现货和不同预售批次请分开保留。');
+                    }
+                    $this->query('DELETE FROM cart_lines WHERE buyer_id=? AND product_id=? AND revision=?', [$buyer, $product, $target['revision']]);
+                    $quantity += $target['quantity'];
+                    $selected = $selected || (bool) $target['selected'];
+                }
+            }
+            $this->query('UPDATE cart_lines SET quantity=?,selected=?,revision=?,preorder_batch_id=?,fulfillment_preference=?
+                WHERE buyer_id=? AND product_id=? AND revision=?',
+                [$quantity, (int) $selected, bin2hex(random_bytes(16)), $preorderBatch, $preference, $buyer, $product, $line['revision']]);
             if ($quantity > (int)$line['quantity']) { $this->recordVenueCart($buyer,null,$product); }
         });
     }
 
-    public function importSessionCart(int $buyer, array $cart): int
+    public function importSessionCart(int $buyer, array $cart, ?string $token = null, array $selections = []): int
     {
         $this->actor($buyer, 'buyer');
-        return $this->transaction(function () use ($buyer, $cart): int {
+        return $this->transaction(function () use ($buyer, $cart, $token, $selections): int {
             $this->lockCart($buyer);
-            $existing = array_fill_keys(array_column(
-                $this->rows('SELECT product_id FROM cart_lines WHERE buyer_id=?', [$buyer]), 'product_id'), true);
-            $remaining = 30 - count($existing);
+            if ($token !== null) {
+                $prior = $this->one('SELECT skipped FROM buyer_cart_imports WHERE buyer_id=? AND token=?', [$buyer, $token]);
+                if ($prior !== null) {
+                    return (int) $prior['skipped'];
+                }
+            }
+            $count = (int) $this->one('SELECT COUNT(*) AS total FROM cart_lines WHERE buyer_id=?', [$buyer])['total'];
+            $remaining = 30 - $count;
             $skipped = 0;
-            foreach ($cart as $product => $quantity) {
-                if (isset($existing[$product]) || !is_int($product) || !is_int($quantity) || $quantity < 1 || $quantity > 99) {
+            foreach ($cart as $key => $quantity) {
+                if (!is_int($quantity) || $quantity < 1 || $quantity > 4_294_967_295) {
+                    continue;
+                }
+                try {
+                    $product = self::cartLineProduct($key);
+                } catch (RuleViolation) {
+                    continue;
+                }
+                $preference = is_int($key) ? 'auto' : explode(':', $key, 2)[1];
+                $line = $this->one('SELECT preorder_batch_id FROM cart_lines WHERE buyer_id=? AND product_id=? AND fulfillment_preference=?',
+                    [$buyer, $product, $preference]);
+                if ($line && $line['preorder_batch_id'] === null) {
+                    $this->query('UPDATE cart_lines SET quantity=quantity+?,revision=? WHERE buyer_id=? AND product_id=? AND fulfillment_preference=?',
+                        [$quantity, bin2hex(random_bytes(16)), $buyer, $product, $preference]);
+                    continue;
+                }
+                if ($line) {
+                    $skipped++;
                     continue;
                 }
                 if ($remaining <= 0) {
                     $skipped++;
                     continue;
                 }
-                $insert = $this->query('INSERT INTO cart_lines (buyer_id,product_id,quantity,revision)
-                    SELECT ?,p.id,?,? FROM products p WHERE p.id=?', [$buyer, $quantity, bin2hex(random_bytes(16)), $product]);
+                $insert = $this->query('INSERT INTO cart_lines (buyer_id,product_id,quantity,revision,fulfillment_preference,selected)
+                    SELECT ?,p.id,?,?,?,? FROM products p WHERE p.id=?',
+                    [$buyer, $quantity, bin2hex(random_bytes(16)), $preference, (int) ($selections[$key] ?? true), $product]);
                 $remaining -= $insert->rowCount();
                 $skipped += 1 - $insert->rowCount();
+            }
+            if ($token !== null) {
+                $this->query('INSERT INTO buyer_cart_imports (buyer_id,token,skipped) VALUES (?,?,?)', [$buyer, $token, $skipped]);
             }
             return $skipped;
         });
@@ -526,11 +623,21 @@ final class Commerce
 
     private function selectedCart(int $buyer): array
     {
-        $lines = $this->rows('SELECT product_id,quantity,revision,preorder_batch_id FROM cart_lines
-            WHERE buyer_id=? AND selected=1 ORDER BY product_id', [$buyer]);
-        return [array_map('intval', array_column($lines, 'quantity', 'product_id')),
-            array_column($lines, 'revision', 'product_id'),
-            array_filter(array_column($lines, 'preorder_batch_id', 'product_id'), static fn(?int $id): bool => $id !== null)];
+        $lines = $this->rows('SELECT c.product_id,c.quantity,c.revision,c.preorder_batch_id,c.fulfillment_preference
+            FROM cart_lines c JOIN products p ON p.id=c.product_id JOIN shops s ON s.id=p.shop_id
+            LEFT JOIN product_releases r ON r.id=p.release_id LEFT JOIN preorder_batches b ON b.id=c.preorder_batch_id
+            WHERE c.buyer_id=? AND c.selected=1 AND ' . self::CART_ON_SALE . ' ORDER BY c.product_id,c.fulfillment_preference', [$buyer]);
+        $cart = $revisions = $preorders = [];
+        foreach ($lines as $line) {
+            $key = self::cartLineKey((int) $line['product_id'], $line['fulfillment_preference']);
+            $cart[$key] = (int) $line['quantity'];
+            $revisions[$key] = $line['revision'];
+            if ($line['preorder_batch_id'] !== null) {
+                $preorders[$key] = (int) $line['preorder_batch_id'];
+            }
+        }
+        ksort($revisions, SORT_NATURAL);
+        return [$cart, $revisions, $preorders];
     }
 
     public static function allocate(int $amount, array $weights): array
@@ -577,32 +684,26 @@ final class Commerce
             : $this->one('SELECT member_level FROM users WHERE id=?' . ($lock ? ' FOR SHARE' : ''), [$buyer]);
         $hasMemberPrice = ($member['member_level'] ?? null) === 'plus';
         $activeVenue = $buyer === null ? null : $this->currentVenue();
-        ksort($cart, SORT_NUMERIC);
+        ksort($cart, SORT_NATURAL);
         $items = $shops = $requiredPickupLocations = [];
-        foreach ($cart as $id => $quantity) {
-            if (!is_int($id) || $id < 1 || !is_int($quantity) || $quantity < 1 || $quantity > 99) {
-                throw new RuleViolation('每种 SKU 的购买数量须为 1–99。');
-            }
+        $allocated = $batchUnits = $offerUnits = [];
+        foreach ($this->pricingCartLines($cart, $channel, $fulfillment, $preorders) as $id => $line) {
+            ['product' => $productId, 'quantity' => $quantity, 'mode' => $mode, 'batch' => $batchId] = $line;
             $product = $this->one("SELECT p.id,p.shop_id,p.sku,p.name,p.price,p.stock,p.reserved,p.release_id,
                 r.delivery,r.pickup,r.category_id,r.member_price
                 FROM products p JOIN product_releases r ON r.id=p.release_id WHERE p.id=? AND p.status='active'"
-                . ($lock ? ' FOR UPDATE' : ''), [$id]);
+                . ($lock ? ' FOR UPDATE' : ''), [$productId]);
             $shop = $product ? $this->one("SELECT id,commission_bps FROM shops WHERE id=? AND status='active'"
                 . ($lock ? ' FOR UPDATE' : ''),
                 [$product['shop_id']]) : null;
             if (!$shop) {
                 throw new RuleViolation('商品已下架或店铺已停业，请更新购物车。');
             }
-            $mode = $mixed ? $fulfillment[$id] : $channel;
-            if (!in_array($mode, ['web', 'store'], true) || !$product[$mode === 'web' ? 'delivery' : 'pickup']) {
+            if (!$product[$mode === 'web' ? 'delivery' : 'pickup']) {
                 throw new RuleViolation('有商品不支持当前履约方式，请调整商品或渠道。');
             }
-            $batchId = $preorders[$id] ?? null;
-            if (array_key_exists($id, $preorders) && (!is_int($batchId) || $batchId < 1)) {
-                throw new RuleViolation('请选择有效的预售批次。');
-            }
             if ($batchId === null && (int) $product['stock'] - (int) $product['reserved'] < $quantity) {
-                throw new RuleViolation('商品可用库存不足，请调整购买数量。');
+                throw new RuleViolation($product['name'] . '可用库存不足，最多可购 ' . max(0, $product['stock'] - $product['reserved']) . ' 件。');
             }
             $shopId = (int) $shop['id'];
             $group = $mixed ? "$shopId:$mode" : $shopId;
@@ -622,12 +723,21 @@ final class Commerce
             }
             $price = (int) $product['price'];
             $pickupWarehouse = $shops[$group]['pickup']['warehouse_id'] ?? null;
-            $batch = $batchId === null ? null : $this->selectPreorder($id, $batchId, $quantity, $lock);
+            $batch = null;
+            if ($batchId !== null) {
+                $batchUnits[$batchId] = ($batchUnits[$batchId] ?? 0) + $quantity;
+                $batch = $this->selectPreorder($productId, $batchId, $batchUnits[$batchId], $lock);
+            }
             if ($batch && $pickupWarehouse !== null && $batch['warehouse_id'] !== $pickupWarehouse) {
                 throw new RuleViolation('该预售批次无法在所选门店提货，请选择其对应门店。');
             }
             $allocation = $batch ? [$batch['warehouse_id'] => $quantity]
-                : $this->allocateWarehouses($id, $quantity, $pickupWarehouse, $lock);
+                : $this->allocateWarehouses($productId, $quantity, $pickupWarehouse, $lock, $allocated[$productId] ?? []);
+            if (!$batch) {
+                foreach ($allocation as $warehouse => $units) {
+                    $allocated[$productId][$warehouse] = ($allocated[$productId][$warehouse] ?? 0) + $units;
+                }
+            }
             $items[$id] = [
                 'shop' => $shopId, 'sku' => $product['sku'], 'name' => $product['name'], 'release_id' => (int) $product['release_id'],
                 'category_id' => $product['category_id'] === null ? null : (int) $product['category_id'],
@@ -635,14 +745,19 @@ final class Commerce
                 'unit_price' => $hasMemberPrice ? (int) ($product['member_price'] ?? $price) : $price,
                 'fee_bps' => (int) $shop['commission_bps'], 'allocation' => $allocation,
             ];
+            if (is_string($id)) {
+                $items[$id]['product_id'] = $productId;
+            }
             if ($batch) {
                 $items[$id]['preorder'] = $batch;
             }
             if ($activeVenue && !$batch) {
-                $deal = $this->availableVenueOffer((int)$activeVenue['id'], $id, (int)$product['release_id'], $quantity, $lock);
+                $offerQuantity = ($offerUnits[$productId] ?? 0) + $quantity;
+                $deal = $this->availableVenueOffer((int) $activeVenue['id'], $productId, (int) $product['release_id'], $offerQuantity, $lock);
                 if ($deal && (int)$deal['price'] < $items[$id]['unit_price']) {
                     $items[$id]['venue_offer'] = $deal;
                     $items[$id]['unit_price'] = (int)$deal['price'];
+                    $offerUnits[$productId] = $offerQuantity;
                 }
             }
             if ($mixed) {
@@ -710,6 +825,41 @@ final class Commerce
             + ($loyalty === null ? [] : ['loyalty' => $loyalty]) + ($mixed ? ['fulfillment' => $fulfillment] : []);
     }
 
+    private function pricingCartLines(array $cart, string $channel, array $fulfillment, array $preorders): array
+    {
+        $byProduct = [];
+        foreach ($cart as $key => $quantity) {
+            $product = self::cartLineProduct($key);
+            $mode = $channel === 'mixed' ? $fulfillment[$key] : $channel;
+            if (!in_array($mode, ['web', 'store'], true) || (is_string($key) && $key !== self::cartLineKey($product, $mode))) {
+                throw new RuleViolation('结算方式与购物车偏好不符，请调整履约方式或先在购物车修改偏好。');
+            }
+            $batch = $preorders[$key] ?? null;
+            if (array_key_exists($key, $preorders) && (!is_int($batch) || $batch < 1)) {
+                throw new RuleViolation('请选择有效的预售批次。');
+            }
+            $previous = $byProduct[$product][$mode] ?? null;
+            if ($previous && $previous['batch'] !== $batch) {
+                throw new RuleViolation('同一规格的现货和不同预售批次需分别结算。');
+            }
+            if (!is_int($quantity) || $quantity < 1 || $quantity > 99 - ($previous['quantity'] ?? 0)) {
+                throw new RuleViolation('同一规格在同一种履约方式下单次最多购买 99 件，请修改购物车数量。');
+            }
+            $byProduct[$product][$mode] = ['key' => $previous['key'] ?? $key, 'product' => $product, 'mode' => $mode,
+                'batch' => $batch, 'quantity' => $quantity + ($previous['quantity'] ?? 0)];
+        }
+        $lines = [];
+        foreach ($byProduct as $modes) {
+            // A pickup line has one feasible warehouse. Reserve its share before distributing the delivery line.
+            foreach (['store', 'web'] as $mode) {
+                if (isset($modes[$mode])) {
+                    $lines[$modes[$mode]['key']] = $modes[$mode];
+                }
+            }
+        }
+        return $lines;
+    }
+
     public function quote(
         int $buyer, array $cart, string $channel, string $destination, ?int $coupon = null, array $pickupLocations = [], array $preorders = [],
         int $points = 0,
@@ -731,6 +881,7 @@ final class Commerce
             if (!$cart) {
                 throw new RuleViolation('请先勾选要结算的商品。');
             }
+            $fulfillment = array_intersect_key($fulfillment, $cart);
             $shipping = $this->checkoutDeliveryAddress($buyer, $channel, $delivery);
             if ($shipping !== null) {
                 $destination = $shipping['region_name'] . ' ' . $shipping['detail'];
@@ -803,7 +954,7 @@ final class Commerce
             }
             if ($cartRevisions !== null) {
                 [, $revisions] = $this->selectedCart($buyer);
-                ksort($cartRevisions, SORT_NUMERIC);
+                ksort($cartRevisions, SORT_NATURAL);
                 if ($cartRevisions !== $revisions) {
                     throw new RuleViolation('购物车内容已变化，请重新计算费用。');
                 }
@@ -861,7 +1012,8 @@ final class Commerce
             }
             $order = $this->storeOrder($buyer, $current);
             if ($cartRevisions !== null) {
-                $this->query('DELETE FROM cart_lines WHERE buyer_id=? AND selected=1', [$buyer]);
+                $placeholders = implode(',', array_fill(0, count($cartRevisions), '?'));
+                $this->query("DELETE FROM cart_lines WHERE buyer_id=? AND revision IN ($placeholders)", [$buyer, ...array_values($cartRevisions)]);
             }
             $this->query('UPDATE quotes SET order_id=? WHERE token=?', [$order, $token]);
             $this->audit($buyer, 'order.placed', $order, ['channel' => $current['channel'], 'total' => $current['total']]);
@@ -912,7 +1064,8 @@ final class Commerce
                     $location['opening_hours'] ?? null]);
             }
         }
-        foreach ($current['items'] as $product => $item) {
+        foreach ($current['items'] as $key => $item) {
+            $product = $item['product_id'] ?? $key;
             $line = $this->insert('INSERT INTO order_items
                 (merchant_order_id,product_id,sku,name,quantity,unit_price,discount,commission,product_release_id,list_price,
                  points_spent,points_earned) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
