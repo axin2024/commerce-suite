@@ -856,7 +856,7 @@ free_freight = freight_buyer.submit("/?page=cart", "quote", channel="web", **del
 assert "运费</dt><dd>¥0.00" in free_freight
 order_row = re.search(rf"<tr><th scope=\"row\">#\d+</th><td>#{freight_parent}</td>.*?</tr>",
                       north.load("/?page=merchant_orders"), re.S)[0]
-assert "¥6.00" in order_row and f"<td>#{paid_freight_revision}</td>" in order_row
+assert "<td>¥6.00</td>" in order_row and f"运费模板 #{paid_freight_revision}</summary>" in order_row
 if 'value="consolidation_v1"' in freight_form:
     plugin_published = north.submit(merchant_path, "freight_publish", revision=free_freight_revision,
                                     strategy="consolidation_v1", base_fee="7.01")
@@ -868,7 +868,7 @@ if 'value="consolidation_v1"' in freight_form:
     plugin_parent = extract(plugin_order, "order")
     plugin_row = re.search(rf"<tr><th scope=\"row\">#\d+</th><td>#{plugin_parent}</td>.*?</tr>",
                            north.load("/?page=merchant_orders"), re.S)[0]
-    assert "¥7.01" in plugin_row and f"<td>#{plugin_revision}</td>" in plugin_row
+    assert "<td>¥7.01</td>" in plugin_row and f"运费模板 #{plugin_revision}</summary>" in plugin_row
 print("Freight policy web flow passed: owner publishing, stale quote, free shipping, and frozen order freight.")
 
 strategy_buyer = Session()
