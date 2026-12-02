@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 final class InvalidPaymentSignature extends RuntimeException {}
+final class PaymentChannelUnavailable extends RuntimeException {}
 
 final class PaymentChannels
 {
@@ -13,7 +14,9 @@ final class PaymentChannels
                 || in_array($provider, ['demo', 'sandbox', 'promotion', 'internal'], true)
                 || !is_array($channel) || !(($channel['checkout'] ?? null) instanceof Closure)
                 || !(($channel['verify'] ?? null) instanceof Closure)
-                || (isset($channel['capture_lookup']) && !$channel['capture_lookup'] instanceof Closure)) {
+                || (isset($channel['capture_lookup']) && !$channel['capture_lookup'] instanceof Closure)
+                || (isset($channel['refund_submit']) && !$channel['refund_submit'] instanceof Closure)
+                || (isset($channel['refund_lookup']) && !$channel['refund_lookup'] instanceof Closure)) {
                 throw new RuntimeException('Invalid payment channel registration.');
             }
         }
@@ -85,6 +88,30 @@ final class PaymentChannels
         $event = $this->channels[$provider]['capture_lookup']($intent);
         if ($event !== null && !is_array($event)) {
             throw new UnexpectedValueException('Invalid capture lookup response.');
+        }
+        return $event;
+    }
+
+    public function canSubmitReturn(string $provider): bool
+    {
+        return isset($this->channels[$provider]['refund_submit']);
+    }
+
+    public function canLookupReturn(string $provider): bool
+    {
+        return isset($this->channels[$provider]['refund_lookup']);
+    }
+
+    public function returnOperation(string $provider, array $intent, bool $submit): ?array
+    {
+        $key = $submit ? 'refund_submit' : 'refund_lookup';
+        $adapter = $this->channels[$provider][$key] ?? null;
+        if (!$adapter instanceof Closure) {
+            throw new RuleViolation('原支付渠道尚未配置该退款操作。');
+        }
+        $event = $adapter($intent);
+        if ($event !== null && !is_array($event)) {
+            throw new UnexpectedValueException('Invalid refund operation response.');
         }
         return $event;
     }

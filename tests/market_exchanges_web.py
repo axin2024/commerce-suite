@@ -8,7 +8,8 @@ from web_support import BASE
 def complete_exchange(buyer, merchant):
     choice = buyer.locator("form").filter(has_text="EX-13500")
     expect(choice).to_contain_text("15.00")
-    choice.get_by_role("button").click()
+    choice.get_by_label("换货原因").fill("更换商品规格")
+    choice.get_by_role("button", name="预占此规格并申请换货").click()
     exchange_url = buyer.url
     expect(buyer.locator("article")).to_contain_text("待寄回")
     buyer.get_by_label("寄回承运商及运单号").fill("浏览器寄回 001")
@@ -38,7 +39,11 @@ def run():
         login(buyer, "buyer")
         login(merchant, "north")
         buyer.goto(BASE + "/?page=orders")
-        buyer.locator(".record").filter(has_text="EX-ORIG").get_by_role("link", name="选择替换商品").click()
+        eligible = buyer.locator(".record").filter(has_text="EX-ORIG").filter(
+            has=buyer.get_by_text("剩余可申请 1 件", exact=True)
+        )
+        eligible.get_by_role("link", name="申请或查看售后").click()
+        buyer.get_by_role("link", name="换货并查看替换规格和差价").click()
         exchange_url = complete_exchange(buyer, merchant)
         other = browser.new_page()
         login(other, "pond")

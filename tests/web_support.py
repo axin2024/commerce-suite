@@ -62,6 +62,14 @@ def forms(html, action):
             if f'name="action" value="{action}"' in form]
 
 
+def after_sales_form(client, orders_html):
+    available = []
+    for path in re.findall(r'href="(/\?page=after_sales&amp;item=\d+)"', orders_html):
+        available.extend(forms(client.load(path.replace("&amp;", "&")), "refund"))
+    form, = available
+    return form
+
+
 def pickup_choices(cart):
     selections = re.findall(r'<select name="(pickup_locations\[\d+\])">(.*?)</select>', cart, flags=re.S)
     return {field: re.search(r'<option value="(\d+)"', options)[1] for field, options in selections}

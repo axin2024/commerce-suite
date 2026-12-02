@@ -289,11 +289,11 @@ function form(string $action, bool $upload = false): void
         field('csrf', $_SESSION['csrf']), field('action', $action);
 }
 
-function uploadedReviewImages(): array
+function uploadedPhotos(string $field): array
 {
-    $uploads = $_FILES['review_images'] ?? ['error' => []];
+    $uploads = $_FILES[$field] ?? ['error' => []];
     if (!is_array($uploads['error']) || count($uploads['error']) > Commerce::REVIEW_MAX_IMAGES) {
-        throw new RuleViolation('最多可上传三张晒单图片。');
+        throw new RuleViolation('最多可上传三张图片。');
     }
     $images = [];
     foreach ($uploads['error'] as $index => $error) {
@@ -310,9 +310,6 @@ function uploadedReviewImages(): array
             throw new RuleViolation('图片读取失败，请重新选择文件。');
         }
         $images[] = $content;
-    }
-    if ($images && input('share_photos') !== '1') {
-        throw new RuleViolation('请确认同意公开展示通过审核的晒单图片。');
     }
     return $images;
 }
@@ -768,7 +765,11 @@ try {
                     $next = 'write_review';
                     $item = number('item');
                     $nextParams = ['item' => $item];
-                    $app->submitProductReview($id, $item, number('rating', 1, 5), input('body'), uploadedReviewImages());
+                    $images = uploadedPhotos('review_images');
+                    if ($images && input('share_photos') !== '1') {
+                        throw new RuleViolation('请确认同意公开展示通过审核的晒单图片。');
+                    }
+                    $app->submitProductReview($id, $item, number('rating', 1, 5), input('body'), $images);
                     $_SESSION['notice'] = '评价已提交，晒单图片通过审核后会公开。';
                     redirect($next, $nextParams);
                 case 'review_report':
@@ -844,7 +845,8 @@ try {
                 case 'exchange_request':
                     $next = 'exchanges';
                     $nextParams = ['item' => number('item')];
-                    $exchange = $app->requestExchange($id, number('item'), number('replacement'), input('key'), number('price'));
+                    $exchange = $app->requestExchange($id, number('item'), number('replacement'), input('key'),
+                        number('price'), input('reason'), uploadedPhotos('evidence'));
                     $nextParams = ['exchange' => $exchange];
                     break;
                 case 'exchange_return':
@@ -1149,7 +1151,28 @@ try {
                         input('carrier'), input('tracking'), $quantities, input('key'));
                     break;
                 case 'refund':
-                    $app->requestRefund($id, number('item'), number('quantity', 1, 99), input('reason'), input('key'));
+                    $item = number('item');
+                    $afterSales = input('after_sales') === '1';
+                    if ($afterSales) {
+                        $next = 'after_sales';
+                        $nextParams = ['item' => $item];
+                    }
+                    $refund = $app->requestRefund($id, $item, number('quantity', 1, 99), input('reason'), input('key'),
+                        input('kind', 'return'), uploadedPhotos('evidence'));
+                    if ($afterSales) {
+                        $nextParams = ['refund' => $refund];
+                    }
+                    break;
+                case 'refund_cancel':
+                    $next = 'after_sales';
+                    $refund = number('refund');
+                    $nextParams = ['refund' => $refund];
+                    $app->cancelAfterSales($id, $refund);
+                    break;
+                case 'refund_only_approve':
+                    $refund = number('refund');
+                    $nextFragment = 'refund-' . $refund;
+                    $app->approveRefundOnly($id, $refund, input('note'));
                     break;
                 case 'return_approve':
                     $app->reviewReturn($id, number('refund'), number('warehouse'), input('address'), input('note'));
@@ -1158,7 +1181,24 @@ try {
                     $app->reviewReturn($id, number('refund'), null, '', input('note'));
                     break;
                 case 'return_dispatch':
-                    $app->dispatchReturn($id, number('refund'), input('carrier'), input('tracking'));
+                    $refund = number('refund');
+                    if (input('after_sales') === '1') {
+                        $next = 'after_sales';
+                        $nextParams = ['refund' => $refund];
+                    }
+                    $app->dispatchReturn($id, $refund, input('carrier'), input('tracking'));
+                    break;
+                case 'refund_channel_submit':
+                case 'refund_channel_lookup':
+                    $refund = number('refund');
+                    $next = $role === 'buyer' ? 'after_sales' : 'platform';
+                    $nextParams = [$role === 'buyer' ? 'refund' : 'return_receipt' => $refund];
+                    $nextFragment = $role === 'finance' ? 'return-receipt-' . $refund : '';
+                    if ($action === 'refund_channel_submit') {
+                        $app->submitReturnPayment($id, $refund);
+                    } else {
+                        $app->lookupReturnPayment($id, $refund);
+                    }
                     break;
                 case 'return_freight':
                     $refund = number('refund');
@@ -1288,11 +1328,14 @@ try {
         $page = 'store';
         $storeSlug = $match[1];
     }
-    if ($page === 'review_image') {
+    if (in_array($page, ['review_image', 'after_sales_evidence'], true)) {
         $imageId = filter_var($_GET['image'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $private = ($_GET['preview'] ?? '') === '1';
         header('Cache-Control: private, no-store');
-        $image = $imageId && (!$private || $id) ? $app->productReviewImage($imageId, $private ? $id : 0) : null;
+        $image = $imageId ? match ($page) {
+            'after_sales_evidence' => $app->afterSalesEvidence($id, $imageId),
+            'review_image' => !$private || $id ? $app->productReviewImage($imageId, $private ? $id : 0) : null,
+        } : null;
         if (!$image) {
             http_response_code(404);
             exit;
@@ -1329,6 +1372,7 @@ try {
         'storefront_manage' => ['merchant'],
         'venues' => ['admin'],
         'exchanges' => ['buyer', 'merchant'],
+        'after_sales' => ['buyer'],
         'funnel' => ['admin','merchant'],
         'account' => ['guest', 'buyer', 'merchant', 'admin', 'finance', 'payout'],
         'cart' => ['guest', 'buyer'], 'direct_checkout' => ['buyer'], 'orders' => ['buyer'], 'cashier' => ['buyer'],

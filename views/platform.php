@@ -130,20 +130,22 @@ $attentionCount = $role === 'finance' ? $app->rows("SELECT COUNT(*) AS total FRO
 <section class="panel" id="return-refunds">
     <h2>退货退款回执</h2>
     <?php $returnReceipts = $app->rows("SELECT r.id,r.status,r.amount,r.refund_token,r.refund_reference,r.freight_amount,r.freight_payer,
-        r.points_spent,r.points_restored,r.points_reversed,r.created_at,r.decided_at,r.dispatched_at,r.inspected_at,r.confirmed_at,
+        r.request_kind,r.points_spent,r.points_restored,r.points_reversed,r.created_at,r.decided_at,r.dispatched_at,r.inspected_at,r.confirmed_at,
+        a.submitted_at,a.last_lookup_at,a.result,a.result_at,
         p.reference AS payment_reference,p.provider AS payment_provider,s.name,m.shop_id,m.id AS merchant_order_id,
         sale.id AS sale_entry,sale.gross AS sale_gross,reversal.id AS reversal_entry,reversal.gross AS reversal_gross,
         (reversal.gross-reversal.commission+reversal.platform_freight+reversal.platform_points) AS reversal_net
         FROM refunds r JOIN order_items i ON i.id=r.item_id
         JOIN merchant_orders m ON m.id=i.merchant_order_id JOIN shops s ON s.id=m.shop_id
         JOIN payments p ON p.order_id=m.order_id
+        LEFT JOIN return_payment_attempts a ON a.refund_id=r.id
         LEFT JOIN ledger sale ON sale.event_key=CONCAT('sale-',m.id) AND sale.shop_id=m.shop_id AND sale.merchant_order_id=m.id AND sale.kind='sale'
         LEFT JOIN ledger reversal ON reversal.event_key=CONCAT('refund-',r.id) AND reversal.shop_id=m.shop_id
             AND reversal.merchant_order_id=m.id AND reversal.kind='refund'
         WHERE r.status IN ('refund_pending','refunded')"
         . ($returnReceiptId ? ' AND r.id=?' : '') . " ORDER BY (r.status='refund_pending') DESC,r.id DESC LIMIT 50",
         $returnReceiptId ? [$returnReceiptId] : []); ?>
-    <?php if (!$returnReceipts): ?><p class="muted">暂无已验收退货。</p><?php endif; ?>
+    <?php if (!$returnReceipts): ?><p class="muted">暂无待退款或已确认的售后。</p><?php endif; ?>
     <?php foreach ($returnReceipts as $returnReceipt):
         $entryURL = static fn(int $entry): string => '/?' . http_build_query(['page' => 'platform', 'shop' => $returnReceipt['shop_id'],
             'entry' => $entry, 'return_receipt' => $returnReceipt['id']]) . '#ledger-entry-' . $entry;
@@ -158,8 +160,12 @@ $attentionCount = $role === 'finance' ? $app->rows("SELECT COUNT(*) AS total FRO
                     <?php endif; ?>
                 </p>
                 <ol class="return-timeline" aria-label="售后时间线">
-                    <?php foreach (['created_at' => '发起退货', 'decided_at' => '同意退货', 'dispatched_at' => '买家寄回',
-                        'inspected_at' => '仓库验收', 'confirmed_at' => '退款入账'] as $timestamp => $label):
+                    <?php $physicalReturn = $returnReceipt['request_kind'] === 'return';
+                    foreach (['created_at' => $physicalReturn ? '发起退货' : '提交仅退款',
+                        'decided_at' => $physicalReturn ? '同意退货' : '审核通过', 'dispatched_at' => '买家寄回', 'inspected_at' => '仓库验收',
+                        'submitted_at' => '提交原支付渠道', 'last_lookup_at' => '查询渠道',
+                        'result_at' => $returnReceipt['result'] === 'failed' ? '渠道返回失败' : '渠道处理中',
+                        'confirmed_at' => '退款入账'] as $timestamp => $label):
                         if (!$returnReceipt[$timestamp]) { continue; } ?>
                         <li><?= e($label) ?> · <?= e($returnReceipt[$timestamp]) ?> UTC
                             <?php if ($timestamp === 'confirmed_at' && $returnReceipt['reversal_entry']): ?>
@@ -183,6 +189,13 @@ $attentionCount = $role === 'finance' ? $app->rows("SELECT COUNT(*) AS total FRO
                     <?php if ((int) $returnReceipt['amount'] === 0):
                         form('confirm_zero_return'); echo field('refund', $returnReceipt['id']); ?>
                         <button class="secondary">确认零现金退货</button></form>
+                    <?php else: $actions = $app->financeReturnActions($id, $returnReceipt); ?>
+                        <?php if ($actions['submit']): form('refund_channel_submit'); echo field('refund', $returnReceipt['id']); ?>
+                            <button><?= $returnReceipt['submitted_at'] ? '按原退款意图重试' : '提交原路退款' ?></button></form>
+                        <?php endif; ?>
+                        <?php if ($actions['lookup']): form('refund_channel_lookup'); echo field('refund', $returnReceipt['id']); ?>
+                            <button class="secondary">查询原退款结果</button></form>
+                        <?php endif; ?>
                     <?php endif; ?>
                 <?php elseif ($returnReceipt['refund_reference']): ?>
                     <p>退款流水 <?= e($returnReceipt['refund_reference']) ?></p>

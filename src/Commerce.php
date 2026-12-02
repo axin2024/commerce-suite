@@ -27,6 +27,8 @@ require_once __DIR__ . '/ShippingOperations.php';
 require_once __DIR__ . '/BuyerReceipts.php';
 require_once __DIR__ . '/ProductReviews.php';
 require_once __DIR__ . '/ProductReviewModeration.php';
+require_once __DIR__ . '/AfterSales.php';
+require_once __DIR__ . '/ReturnPaymentOperations.php';
 require_once __DIR__ . '/CarrierAdapters.php';
 require_once __DIR__ . '/ReturnOperations.php';
 require_once __DIR__ . '/SettlementOperations.php';
@@ -86,6 +88,8 @@ final class Commerce
     use BuyerReceipts;
     use ProductReviews;
     use ProductReviewModeration;
+    use AfterSales;
+    use ReturnPaymentOperations;
     use ReturnOperations;
     use SettlementOperations;
     use ChannelBillOperations;

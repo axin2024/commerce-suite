@@ -15,7 +15,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from web_support import BASE, Session, delivery_fields, extract, forms, pickup_choices
+from web_support import BASE, Session, after_sales_form, delivery_fields, extract, forms, pickup_choices
 
 
 SANDBOX_SECRET = os.environ.get("COMMERCE_SANDBOX_WEBHOOK_SECRET")
@@ -334,6 +334,7 @@ for merchant, location_name in ((north, "北仓河畔店"), (pond, "池畔工房
     location = extract(prepare_form, "pickup_location")
     scanner = merchant
     if merchant is north:
+        north_pickup_order = merchant_order
         scanner_address = f"scanner-{uuid4().hex[:8]}@example.test"
         merchant.submit("/?page=merchant", "shop_member", email=scanner_address, password="PickupFixture-2026",
                         position="pickup", pickup_location=location)
@@ -358,9 +359,11 @@ for merchant, location_name in ((north, "北仓河畔店"), (pond, "池畔工房
     assert "该提货码已核销" in duplicate_scan
 
 order = buyer.load("/?page=orders")
-refund = buyer.submit("/?page=orders", "refund", item=extract(order, "item"),
-                      key=extract(order, "key"), quantity=1, reason="测试部分退款")
-assert "售后记录" in refund
+north_order = order.split(f'id="suborder-{north_pickup_order}"', 1)[1].split("</section>", 1)[0]
+first_claim = after_sales_form(buyer, north_order)
+refund = buyer.submit("/?page=orders", "refund", csrf=extract(first_claim, "csrf"), item=extract(first_claim, "item"),
+                      key=extract(first_claim, "key"), after_sales=1, quantity=1, reason="测试部分退款")
+assert "等待商家审核" in refund
 review_form, = forms(north.load("/?page=merchant"), "return_approve")
 refund_id = extract(review_form, "refund")
 return_warehouse = re.search(r'<option value="(\d+)">主仓', review_form)[1]
@@ -640,9 +643,9 @@ if SHIPPING_SECRET:
     assert "¥52.00" in owner.load("/?page=merchant").split('id="finance"', 1)[1]
     print("Delivery web flow passed: split freight, warehouse stock, parcel dispatch, signed delivery, and sale ledger.")
     if REFUND_SECRET:
-        claim_form, = forms(delivered, "refund")
-        buyer.submit("/?page=orders", "refund", item=extract(claim_form, "item"), key=extract(claim_form, "key"),
-                     quantity=1, reason="分仓退运费验收")
+        claim_form = after_sales_form(buyer, delivered)
+        buyer.submit("/?page=orders", "refund", csrf=extract(claim_form, "csrf"), item=extract(claim_form, "item"),
+                     key=extract(claim_form, "key"), after_sales=1, quantity=1, reason="分仓退运费验收")
         approve_freight, = forms(owner.load("/?page=merchant"), "return_approve")
         freight_refund = extract(approve_freight, "refund")
         owner.submit("/?page=merchant", "return_approve", refund=freight_refund, warehouse=extract(stock_form, "warehouse"))
@@ -734,9 +737,9 @@ if REFUND_SECRET:
                                     requires_claim=1, stack_member_price=1)
     assert "跨店券新版验收" in revised_campaign
     article = buyer.load("/?page=orders").split(f"<h2>订单 #{order_id} ", 1)[1].split("</article>", 1)[0]
-    last_refund_form, = forms(article, "refund")
-    buyer.submit("/?page=orders", "refund", item=extract(last_refund_form, "item"), key=extract(last_refund_form, "key"),
-                 quantity=1, reason="完整退回跨店订单")
+    last_refund_form = after_sales_form(buyer, article)
+    buyer.submit("/?page=orders", "refund", csrf=extract(last_refund_form, "csrf"), item=extract(last_refund_form, "item"),
+                 key=extract(last_refund_form, "key"), after_sales=1, quantity=1, reason="完整退回跨店订单")
     approve_last, = forms(pond.load("/?page=merchant"), "return_approve")
     last_refund = extract(approve_last, "refund")
     pond_main = re.search(r'<option value="(\d+)">主仓', approve_last)[1]
@@ -791,9 +794,9 @@ if REFUND_SECRET:
     north.submit("/?page=merchant", "pickup_redeem", merchant_order=points_child, pickup_location=points_location,
                  code=pass_code)
     points_article = buyer.load("/?page=orders").split(f"<h2>订单 #{redeem_parent} ", 1)[1].split("</article>", 1)[0]
-    points_claim_form, = forms(points_article, "refund")
-    buyer.submit("/?page=orders", "refund", item=extract(points_claim_form, "item"), key=extract(points_claim_form, "key"),
-                 quantity=1, reason="积分现金混合退款验收")
+    points_claim_form = after_sales_form(buyer, points_article)
+    buyer.submit("/?page=orders", "refund", csrf=extract(points_claim_form, "csrf"), item=extract(points_claim_form, "item"),
+                 key=extract(points_claim_form, "key"), after_sales=1, quantity=1, reason="积分现金混合退款验收")
     points_approval, = forms(north.load("/?page=merchant"), "return_approve")
     points_claim = extract(points_approval, "refund")
     north.submit("/?page=merchant", "return_approve", refund=points_claim, warehouse=return_warehouse, address=address)

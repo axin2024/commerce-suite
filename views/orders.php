@@ -232,14 +232,9 @@ foreach ($orders as $order) {
                                 <?php endif; ?>
                             <?php endif; ?>
                         </div>
-                        <?php if ($merchantOrder['status'] === 'fulfilled' && $remaining > 0): ?>
-                            <a href="/?page=exchanges&amp;item=<?= e($item['id']) ?>">选择替换商品</a>
-                            <details><summary>申请退货退款</summary>
-                                <?php form('refund'); echo field('item', $item['id']), field('key', bin2hex(random_bytes(16))); ?>
-                                <label>数量<input type="number" min="1" max="<?= $remaining ?>" name="quantity" value="1" required></label>
-                                <label>原因<input name="reason" maxlength="80" required></label>
-                                <button>提交申请</button></form>
-                            </details>
+                        <?php if ($merchantOrder['status'] === 'fulfilled'): ?>
+                            <div><a href="/?page=after_sales&amp;item=<?= e($item['id']) ?>">申请或查看售后</a>
+                                <p class="muted">剩余可申请 <?= e(max(0, $remaining)) ?> 件</p></div>
                         <?php endif; ?>
                     </div>
                 <?php endforeach; ?>
@@ -260,8 +255,9 @@ foreach ($orders as $order) {
         <?php foreach ($refunds as $refund): ?>
             <div class="record">
                 <div>
-                    <strong>#<?= e($refund['id']) ?> · <?= e($refund['name']) ?> × <?= e($refund['quantity']) ?></strong>
-                    <?= badge($refund['status']) ?>
+                    <strong><a href="/?page=after_sales&amp;refund=<?= e($refund['id']) ?>">#<?= e($refund['id']) ?> ·
+                        <?= e($refund['name']) ?> × <?= e($refund['quantity']) ?></a></strong>
+                    <?= $refund['status'] === 'approved' ? '历史退款记录' : badge($refund['status']) ?>
                     <?php if ($refund['return_address']): ?><p>寄回地址 <?= e($refund['return_address']) ?></p><?php endif; ?>
                     <?php if ($refund['review_note']): ?><p>审核备注 <?= e($refund['review_note']) ?></p><?php endif; ?>
                     <?php if ($refund['tracking']): ?>

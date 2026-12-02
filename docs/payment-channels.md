@@ -13,6 +13,7 @@
 | `checkout` | 输入 `payment_token`、CNY 整数分 `amount`、`currency` 和 Unix 秒 `expires_at`，返回 HTTPS 收银台 URL。站内买家发起时额外传入 `return_path`。渠道按原意图去重，同一意图对应同一笔交易 |
 | `verify` | 输入原始请求体和小写 HTTP 头，从原始内容验签后返回归一化事件。无关事件可返回 `null`。签名不符抛出 `InvalidPaymentSignature`，字段无效抛出 `UnexpectedValueException` |
 | `capture_lookup` | 可选。使用与 `checkout` 相同的支付意图字段，通过该渠道认证查询，返回归一化 `capture` 或 `payment_failed` 事件。尚无确定结果时返回 `null` |
+| `refund_submit`、`refund_lookup` | 可选。使用同一个 `refund_token`、`payment_reference`、整数分 `amount` 和 `currency` 发起或查询原路退款。渠道须按 `refund_token` 幂等。返回经过渠道认证的归一化退款事件，无结果时返回 `null`，传输超时时抛出 `PaymentChannelUnavailable` |
 
 买家仅可发起本人尚未过期的订单。渠道将相对路径 `return_path` 拼接到预先配置的商城域名。浏览器返回和刷新只读取订单状态。发起后收银台提示确认中，买家可按原支付意图查单。平台以已验签的实收回执或经过认证的原渠道查询结果确认支付、扣减预占和更新子单。
 
@@ -25,6 +26,7 @@
 | `capture` | `token` 为支付意图 | 核对渠道、订单、币种和金额，扣库存并推进子单。迟到和重复实收登记待原路退回 |
 | `payment_failed` | `token` 为支付意图，`amount` 为原应付分 | 渠道确认本次支付最终失败时登记失败回执。该事件不确认实收 |
 | `return_refund` | `token` 为退款意图，`payment_reference` 为原收款流水 | 核对原渠道、原收款和售后金额，追加货款、佣金和适用的积分冲正 |
+| `return_refund_processing`、`return_refund_failed` | 使用原退款意图、原收款流水及原退款金额 | 记录渠道状态。成功终态保持不变 |
 | `exception_refund` | `payment_reference` 为待退回的实收流水 | 核对同渠道原流水和全额退回金额，关闭待处理回执 |
 
 各事件均包含 `reference`、`amount` 和 `currency`。财务登录平台可查看待处理支付异常提示及原交易流水，再通过渠道发起实际退款。外部渠道的退款成功后投递回执。现金退款金额为零的退货由财务在平台内确认，完成对应的商品、积分和优惠券处理。
@@ -36,6 +38,8 @@
 ## 桥接示例
 
 [桥接扩展](../examples/payment-bridge.php)注册 `bridge_v1`，读取 `COMMERCE_BRIDGE_CHECKOUT_URL` 与两把独立的签名密钥。收银桥按原查询串验证 `COMMERCE_BRIDGE_CHECKOUT_SECRET` 的 HMAC-SHA256 十六进制签名，核对过期时间并以支付意图去重。回执请求携带 `X-Bridge-Timestamp` 和 `X-Bridge-Signature`，使用 `COMMERCE_BRIDGE_WEBHOOK_SECRET` 签名，签名输入是 Unix 秒、一个点和未经改写的请求体。允许时差 300 秒。
+
+配置 `COMMERCE_BRIDGE_REFUND_URL` 后，财务可以提交原路退款，财务及原单买家可以查单。示例通过 HTTPS 向该地址 POST JSON。请求含退款意图四个字段及 `operation`（`submit` 或 `lookup`），使用收银签名密钥签名。桥接端以 HTTP 200 返回使用回执密钥签名的归一化事件，或以 HTTP 204 表示暂时没有结果。超时后查询原单，允许重试时复用原退款意图。现金到账以渠道验签成功事件为准。
 
 | 回放 | 条件 | 结果 |
 | --- | --- | --- |

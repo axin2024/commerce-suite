@@ -83,7 +83,8 @@ def run():
         shipment.get_by_role("button", name="登记发货").click()
         deliver(north, tracking)
         buyer.reload()
-        order.locator("#suborder-" + sub).get_by_role("link", name="选择替换商品").click()
+        order.locator("#suborder-" + sub).get_by_role("link", name="申请或查看售后").click()
+        buyer.get_by_role("link", name="换货并查看替换规格和差价").click()
         exchange = parse_qs(urlsplit(complete_exchange(buyer, north)).query)["exchange"][0]
         north.goto(BASE + "/?page=merchant")
         ledger = north.locator("#finance tr").filter(has_text="换货差价 #" + exchange)

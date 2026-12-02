@@ -16,7 +16,8 @@ unset($_SESSION['exchange_checkout']);
     if (!$line): http_response_code(404); ?><p class="panel">找不到可换货的订单行。</p><?php return; endif;
     $index = (int)$line['quantity'] - (int)$line['claimed'];
     if ($line['in_progress'] || $index <= (int)$line['returning'] + (int)$line['refunded_quantity']): ?>
-        <p class="panel">本行正在办理售后或已用完可换数量。</p><a href="/?page=exchanges">查看换货进度</a>
+        <p class="panel">本行正在办理换货或已用完可换数量。</p>
+        <a href="/?page=after_sales&amp;item=<?= e($line['id']) ?>">查看该商品已有的售后</a>
     <?php return; endif;
     $credit = Commerce::exchangeUnitCredit($line,$index);
     $choices = array_filter($app->catalog(filters:['shop'=>$line['shop_id'],'available'=>true]), fn($p) => $p['id'] != $line['product_id']);
@@ -26,10 +27,12 @@ unset($_SESSION['exchange_checkout']);
     <?php if (!$choices): ?><p>本店暂时没有可用的替换规格。</p><?php endif; ?>
     <?php foreach ($choices as $choice):
         $delta = max(0,(int)$choice['price']-$credit['points'])-$credit['cash'];
-        form('exchange_request'); echo field('item',$line['id']),field('replacement',$choice['id']),
+        form('exchange_request', true); echo field('item',$line['id']),field('replacement',$choice['id']),
             field('price',$choice['price']),field('key',bin2hex(random_bytes(16))); ?>
         <p><strong><?= e($choice['name']) ?></strong> · <?= e($choice['sku']) ?> <?= e($choice['color']) ?> <?= e($choice['size']) ?>
             · 售价 <?= cash($choice['price']) ?> · <?= $delta === 0 ? '无现金差价' : ($delta > 0 ? '需补 ' : '应退 ') . cash(abs($delta)) ?></p>
+        <label>换货原因<input name="reason" maxlength="80" required></label>
+        <?php require __DIR__ . '/after_sales_upload.php'; ?>
         <button>预占此规格并申请换货</button></form>
     <?php endforeach; ?></section>
 <?php return; endif;
@@ -60,6 +63,11 @@ foreach ($rows as $row):
     <p>原件抵价 <?= cash($row['original_credit']) ?> · 替换价 <?= cash($row['replacement_price']) ?> ·
         <?= $difference === 0 ? '无现金差价' : ($difference > 0 ? '补收 ' : '退还 ') . cash(abs($difference)) ?></p>
     <p>寄回地址 <?= e($row['return_address']) ?></p>
+    <?php if ($row['reason']): ?><p>换货原因 <?= e($row['reason']) ?></p><?php endif; ?>
+    <?php if ($role === 'buyer' || Commerce::canManage($user, 'support') || Commerce::canManage($user, 'fulfillment')):
+        $evidence = $app->rows('SELECT id,position FROM after_sales_evidence WHERE exchange_id=? ORDER BY position', [$row['id']]);
+        require __DIR__ . '/after_sales_evidence.php'; ?>
+    <?php endif; ?>
     <?php foreach (['return_tracking'=>'寄回运单','inspection'=>'验收说明','ship_tracking'=>'替换件运单','receipt_reference'=>'差价流水'] as $key=>$label):
         if ($row[$key]): ?><p><?= e($label) ?> · <?= e($row[$key]) ?></p><?php endif; endforeach; ?>
     <?php if ($role === 'buyer' && $state === 'await_return'):

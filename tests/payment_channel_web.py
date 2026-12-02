@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 from uuid import uuid4
 
-from web_support import BASE, Session, extract, forms, pickup_choices
+from web_support import BASE, Session, after_sales_form, extract, forms, pickup_choices
 
 
 def event(payload, provider="bridge_v1", signature=None, timestamp=None, method="POST"):
@@ -109,8 +109,9 @@ assert "已履约" in north.submit(f"/?page=merchant&pickup_order={suborder}", "
                               merchant_order=suborder, pickup_location=location, code=code)
 
 history = buyer.load("/?page=orders")
-buyer.submit("/?page=orders", "refund", item=extract(history, "item"), key=extract(history, "key"),
-             quantity=1, reason="桥接支付退货验收")
+claim = after_sales_form(buyer, history)
+buyer.submit("/?page=orders", "refund", csrf=extract(claim, "csrf"), item=extract(claim, "item"), key=extract(claim, "key"),
+             after_sales=1, quantity=1, reason="桥接支付退货验收")
 review, = forms(north.load("/?page=merchant"), "return_approve")
 refund_id = extract(review, "refund")
 warehouse = re.search(r'<option value="(\d+)">主仓', review)[1]

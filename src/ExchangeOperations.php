@@ -20,15 +20,24 @@ trait ExchangeOperations
             AND state NOT IN ('cancelled','rejected') ORDER BY id FOR UPDATE", [$item]);
     }
 
-    public function requestExchange(int $buyer, int $item, int $replacement, string $key, int $expectedPrice): int
+    public function requestExchange(
+        int $buyer, int $item, int $replacement, string $key, int $expectedPrice, string $reason = '', array $images = [],
+    ): int
     {
         $this->actor($buyer, 'buyer');
         if (!preg_match('/^[a-f0-9]{32}$/D', $key)) { throw new RuleViolation('换货申请号无效。'); }
-        return $this->transaction(function () use ($buyer,$item,$replacement,$key,$expectedPrice): int {
+        $reason = trim($reason);
+        if (strlen($reason) > 250 || !preg_match('//u', $reason)) {
+            throw new RuleViolation('请核对换货原因。');
+        }
+        $reason = $reason === '' ? null : $reason;
+        $digest = self::evidenceDigest($images);
+        return $this->transaction(function () use ($buyer, $item, $replacement, $key, $expectedPrice, $reason, $images, $digest): int {
             $this->one('SELECT id FROM users WHERE id=? FOR UPDATE', [$buyer]);
             $old = $this->one('SELECT * FROM sale_exchanges WHERE buyer_id=? AND request_key=? FOR UPDATE', [$buyer,$key]);
             if ($old) {
-                if ((int)$old['item_id'] !== $item || (int)$old['replacement_id'] !== $replacement || (int)$old['replacement_price'] !== $expectedPrice) {
+                if ((int)$old['item_id'] !== $item || (int)$old['replacement_id'] !== $replacement || (int)$old['replacement_price'] !== $expectedPrice
+                    || $old['reason'] !== $reason || $old['evidence_digest'] !== $digest) {
                     throw new RuleViolation('申请编号已用于其他换货条件。');
                 }
                 return (int)$old['id'];
@@ -69,10 +78,11 @@ trait ExchangeOperations
             $feeDelta = intdiv($expectedPrice*(int)$sku['commission_bps'],10000)-$credit['commission'];
             $id = $this->insert("INSERT INTO sale_exchanges (buyer_id,shop_id,item_id,replacement_id,release_id,warehouse_id,
                 return_address,request_key,token,original_credit,replacement_price,cash_delta,point_credit,point_restore,commission_delta,
-                provider,payment_reference,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'await_return')",
+                provider,payment_reference,reason,evidence_digest,state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'await_return')",
                 [$buyer,$line['shop_id'],$item,$replacement,$sku['release_id'],$warehouse,$address,$key,bin2hex(random_bytes(16)),
                  $cash+$points,$expectedPrice,$delta,$unusedPoints,$line['return_spent'] ? $unusedPoints : 0,$feeDelta,
-                 $provider,$line['reference']]);
+                 $provider,$line['reference'],$reason,$digest]);
+            $this->saveAfterSalesEvidence(null, $id, $images);
             $this->query('UPDATE products SET reserved=reserved+1,version=version+1 WHERE id=?', [$replacement]);
             $this->query('UPDATE warehouse_stock SET reserved=reserved+1 WHERE product_id=? AND warehouse_id=?', [$replacement,$warehouse]);
             $this->audit($buyer,'exchange.reserved',$id,['warehouse'=>$warehouse,'difference'=>$delta]);

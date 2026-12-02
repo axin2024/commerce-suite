@@ -14,15 +14,18 @@ $returnWarehouses = $canSupport ? $app->rows('SELECT id,name,address FROM wareho
     <h2>退货与退款</h2>
     <?php if (!$refunds): ?><p class="muted">暂无售后申请。</p><?php endif; ?>
     <?php foreach ($refunds as $refund): ?>
-        <div class="record">
+        <div class="record" id="refund-<?= e($refund['id']) ?>">
             <div>
                 <strong>#<?= e($refund['id']) ?> · <?= e($refund['name']) ?> × <?= e($refund['quantity']) ?></strong>
                 <?= badge($refund['status']) ?>
+                <p><?= e(Commerce::AFTER_SALES_TYPES[$refund['request_kind']]) ?></p>
                 <?php if ($refund['source_channel'] !== null): ?>
                     <p class="muted"><?= e($refund['source_channel']) ?> · 订单 <?= e($refund['source_order']) ?>
                         · 退货 <?= e($refund['source_return']) ?></p>
                 <?php endif; ?>
                 <p>买家说明 <?= e($refund['reason']) ?></p>
+                <?php $evidence = $app->rows('SELECT id,position FROM after_sales_evidence WHERE refund_id=? ORDER BY position', [$refund['id']]);
+                require __DIR__ . '/after_sales_evidence.php'; ?>
                 <?php if ($refund['review_note']): ?><p>审核备注 <?= e($refund['review_note']) ?></p><?php endif; ?>
                 <?php if ($refund['warehouse_name']): ?><p>退货仓 <?= e($refund['warehouse_name']) ?> · <?= e($refund['return_address']) ?></p><?php endif; ?>
                 <?php if ($refund['tracking']): ?><p>退货运单 <?= e($refund['carrier']) ?> · <?= e($refund['tracking']) ?></p><?php endif; ?>
@@ -48,6 +51,11 @@ $returnWarehouses = $canSupport ? $app->rows('SELECT id,name,address FROM wareho
             </div>
             <?php if ($canSupport && $refund['status'] === 'pending'): ?>
                 <div>
+                    <?php if ($refund['request_kind'] === 'refund_only'): ?>
+                        <?php form('refund_only_approve'); echo field('refund', $refund['id']); ?>
+                        <label>审核备注<input name="note" maxlength="80"></label>
+                        <button>同意仅退款</button></form>
+                    <?php else: ?>
                     <details><summary>同意退货</summary>
                         <?php form('return_approve'); echo field('refund', $refund['id']); ?>
                         <label>退货仓<select name="warehouse" required>
@@ -60,6 +68,7 @@ $returnWarehouses = $canSupport ? $app->rows('SELECT id,name,address FROM wareho
                         <label>备注<input name="note" maxlength="80"></label>
                         <button>同意退货</button></form>
                     </details>
+                    <?php endif; ?>
                     <details><summary>拒绝申请</summary>
                         <?php form('return_reject'); echo field('refund', $refund['id']); ?>
                         <label>拒绝原因<input name="note" maxlength="80" required></label>

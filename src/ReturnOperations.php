@@ -11,24 +11,32 @@ trait ReturnOperations
 
     public const FREIGHT_PAYERS = ['merchant' => '商家承担', 'platform' => '平台承担'];
 
-    public function requestRefund(int $buyer, int $itemId, int $quantity, string $reason, string $key): int
+    public function requestRefund(
+        int $buyer, int $itemId, int $quantity, string $reason, string $key, string $kind = 'return', array $images = [],
+    ): int
     {
         $this->actor($buyer, 'buyer');
         $reason = trim($reason);
-        if ($quantity < 1 || $reason === '' || strlen($reason) > 250 || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
+        if ($quantity < 1 || $quantity > 99 || $reason === '' || strlen($reason) > 250 || !preg_match('//u', $reason)
+            || !preg_match('/^[a-f0-9]{32}$/D', $key) || !isset(self::AFTER_SALES_TYPES[$kind])) {
             throw new RuleViolation('请填写有效的售后数量和原因。');
         }
-        return $this->transaction(fn(): int => $this->requestReturnInTransaction($buyer, $itemId, $quantity, $reason, $key));
+        $digest = self::evidenceDigest($images);
+        return $this->transaction(fn(): int => $this->requestReturnInTransaction($buyer, $itemId, $quantity, $reason, $key,
+            $kind, $images, $digest));
     }
 
-    private function requestReturnInTransaction(int $buyer, int $itemId, int $quantity, string $reason, string $key): int
+    private function requestReturnInTransaction(
+        int $buyer, int $itemId, int $quantity, string $reason, string $key, string $kind = 'return',
+        array $images = [], ?string $digest = null,
+    ): int
     {
         $this->one('SELECT id FROM users WHERE id=? FOR UPDATE', [$buyer]);
-        $existing = $this->one('SELECT id,item_id,quantity,reason FROM refunds WHERE buyer_id=? AND request_key=?',
-            [$buyer, $key]);
+        $existing = $this->one('SELECT id,item_id,quantity,reason,request_kind,evidence_digest FROM refunds
+            WHERE buyer_id=? AND request_key=? FOR UPDATE', [$buyer, $key]);
         if ($existing) {
             if ((int) $existing['item_id'] !== $itemId || (int) $existing['quantity'] !== $quantity
-                || $existing['reason'] !== $reason) {
+                || $existing['reason'] !== $reason || $existing['request_kind'] !== $kind || $existing['evidence_digest'] !== $digest) {
                 throw new RuleViolation('售后申请编号已使用。');
             }
             return (int) $existing['id'];
@@ -45,9 +53,10 @@ trait ReturnOperations
         if ($quantity > $remaining - count($this->activeExchanges($itemId))) {
             throw new RuleViolation('当前可申请的数量不足。');
         }
-        $id = $this->insert('INSERT INTO refunds (item_id,buyer_id,request_key,quantity,reason) VALUES (?,?,?,?,?)',
-            [$itemId, $buyer, $key, $quantity, $reason]);
-        $this->audit($buyer, 'refund.requested', $id, ['quantity' => $quantity]);
+        $id = $this->insert('INSERT INTO refunds (item_id,buyer_id,request_key,quantity,reason,request_kind,evidence_digest)
+            VALUES (?,?,?,?,?,?,?)', [$itemId, $buyer, $key, $quantity, $reason, $kind, $digest]);
+        $this->saveAfterSalesEvidence($id, null, $images);
+        $this->audit($buyer, 'refund.requested', $id, ['quantity' => $quantity, 'kind' => $kind, 'images' => count($images)]);
         return $id;
     }
 
@@ -61,6 +70,9 @@ trait ReturnOperations
         $this->transaction(function () use ($merchant, $id, $warehouse, $address, $note): void {
             $shop = (int) $this->shopActor($merchant, 'support')['shop_id'];
             $refund = $this->lockReturn($id, $shop);
+            if ($warehouse !== null && $refund['request_kind'] !== 'return') {
+                throw new RuleViolation('仅退款申请无需安排退货仓。');
+            }
             if ($refund['status'] !== 'pending') {
                 if ($refund['review_note'] === $note && ($warehouse !== null
                     ? (int) $refund['return_warehouse_id'] === $warehouse && ($address === '' || $refund['return_address'] === $address)
@@ -83,6 +95,36 @@ trait ReturnOperations
             $this->query('UPDATE refunds SET status=?,return_warehouse_id=?,return_address=?,review_note=?,decided_by=?,
                 decided_at=UTC_TIMESTAMP() WHERE id=?', [$status, $warehouse, $warehouse === null ? null : $address, $note, $merchant, $id]);
             $this->audit($merchant, 'refund.reviewed', $id, ['status' => $status, 'warehouse_id' => $warehouse, 'note' => $note]);
+        });
+    }
+
+    public function approveRefundOnly(int $merchant, int $id, string $note): void
+    {
+        $note = trim($note);
+        if (strlen($note) > 250 || !preg_match('//u', $note)) {
+            throw new RuleViolation('请核对退款备注。');
+        }
+        $this->transaction(function () use ($merchant, $id, $note): void {
+            $shop = (int) $this->shopActor($merchant, 'support')['shop_id'];
+            $refund = $this->lockReturn($id, $shop);
+            if ($refund['request_kind'] !== 'refund_only') {
+                throw new RuleViolation('该申请需要退件验收。');
+            }
+            if (in_array($refund['status'], ['refund_pending', 'refunded'], true) && $refund['review_note'] === $note) {
+                return;
+            }
+            if ($refund['status'] !== 'pending') {
+                throw new RuleViolation('当前申请不可批准。');
+            }
+            $accepted = (int) $refund['quantity'];
+            $payout = $this->returnPayout($refund, $accepted, 0);
+            $this->query("UPDATE refunds SET status='refund_pending',accepted_quantity=?,restocked_quantity=0,
+                review_note=?,decided_by=?,decided_at=UTC_TIMESTAMP(),amount=?,commission=?,refund_token=?,
+                points_spent=?,points_restored=?,points_reversed=? WHERE id=?", [
+                $accepted, $note, $merchant, $payout['amount'], $payout['commission'], $payout['token'],
+                $payout['points'], $payout['restored'], $payout['reversed'], $id,
+            ]);
+            $this->audit($merchant, 'refund.reviewed', $id, ['status' => 'refund_pending', 'kind' => 'refund_only', 'note' => $note]);
         });
     }
 
@@ -184,39 +226,39 @@ trait ReturnOperations
             if ($accepted > (int) $refund['quantity'] || ($accepted !== (int) $refund['quantity'] && $note === '')) {
                 throw new RuleViolation('少收、拒收或验收不符时请填写原因。');
             }
-            $held = $this->rows("SELECT accepted_quantity FROM refunds WHERE item_id=? AND status='refund_pending' FOR UPDATE",
-                [$refund['item_id']]);
-            $before = (int) $refund['refunded_quantity'] + array_sum(array_column($held, 'accepted_quantity'));
-            $after = $before + $accepted;
-            $quantity = (int) $refund['item_quantity'];
-            if ($after > $quantity) {
-                throw new RuleViolation('退款数量超过购买数量。');
-            }
-            $net = $quantity * (int) $refund['unit_price'] - (int) $refund['discount'];
-            $linePoints = (int) $refund['item_points_spent'];
-            $cash = $net - $linePoints;
-            $goods = intdiv($cash * $after, $quantity) - intdiv($cash * $before, $quantity);
-            $points = intdiv($linePoints * $after, $quantity) - intdiv($linePoints * $before, $quantity);
-            $restored = $refund['return_spent_points'] ? $points : 0;
-            $earned = (int) $refund['item_points_earned'];
-            $reversed = intdiv($earned * $after, $quantity) - intdiv($earned * $before, $quantity);
             $freight = $accepted > 0 ? (int) $refund['freight_amount'] : 0;
-            $amount = $goods + $freight;
-            $fee = (int) $refund['item_commission'];
-            $commission = intdiv($fee * $after, $quantity) - intdiv($fee * $before, $quantity);
+            $payout = $this->returnPayout($refund, $accepted, $freight);
             if ($restocked > 0) {
                 $this->restockReturn((int) $refund['product_id'], (int) $refund['return_warehouse_id'], $restocked);
             }
             $status = $accepted > 0 ? 'refund_pending' : 'rejected';
-            $token = $accepted > 0 ? bin2hex(random_bytes(16)) : null;
             $this->query('UPDATE refunds SET status=?,accepted_quantity=?,restocked_quantity=?,inspection_note=?,inspected_by=?,
                 inspected_at=UTC_TIMESTAMP(),amount=?,commission=?,refund_token=?,points_spent=?,points_restored=?,points_reversed=?
-                WHERE id=?', [$status, $accepted, $restocked, $note, $merchant, $amount, $commission, $token, $points, $restored,
-                    $reversed, $id]);
+                WHERE id=?', [$status, $accepted, $restocked, $note, $merchant, $payout['amount'], $payout['commission'],
+                    $payout['token'], $payout['points'], $payout['restored'], $payout['reversed'], $id]);
             $this->audit($merchant, 'refund.inspected', $id, ['accepted' => $accepted, 'restocked' => $restocked,
-                'status' => $status, 'amount' => $amount, 'goods' => $goods, 'freight' => $freight,
-                'points_restored' => $restored, 'points_reversed' => $reversed, 'note' => $note]);
+                'status' => $status, 'amount' => $payout['amount'], 'goods' => $payout['amount'] - $freight, 'freight' => $freight,
+                'points_restored' => $payout['restored'], 'points_reversed' => $payout['reversed'], 'note' => $note]);
         });
+    }
+
+    private function returnPayout(array $refund, int $accepted, int $freight): array
+    {
+        $held = $this->rows("SELECT accepted_quantity FROM refunds WHERE item_id=? AND status='refund_pending' FOR UPDATE",
+            [$refund['item_id']]);
+        $before = (int) $refund['refunded_quantity'] + array_sum(array_column($held, 'accepted_quantity'));
+        $after = $before + $accepted;
+        $quantity = (int) $refund['item_quantity'];
+        if ($after > $quantity) {
+            throw new RuleViolation('退款数量超过购买数量。');
+        }
+        $linePoints = (int) $refund['item_points_spent'];
+        $cash = $quantity * (int) $refund['unit_price'] - (int) $refund['discount'] - $linePoints;
+        $share = static fn(int $total): int => self::returnShare($total, $before, $after, $quantity);
+        $points = $share($linePoints);
+        return ['amount' => $share($cash) + $freight, 'commission' => $share((int) $refund['item_commission']),
+            'points' => $points, 'restored' => $refund['return_spent_points'] ? $points : 0,
+            'reversed' => $share((int) $refund['item_points_earned']), 'token' => $accepted > 0 ? bin2hex(random_bytes(16)) : null];
     }
 
     public static function validReturnReceipt(string $token, string $reference, string $payment, string $currency, int $amount): bool

@@ -56,7 +56,7 @@ trait ProductReviews
                 [$item, $buyer, $line['shop_id'], $line['product_id'], $line['family_id'], $line['sku'],
                     $line['color'], $line['size'], $rating, $body]);
             foreach (array_values($images) as $index => $image) {
-                [$content, $width, $height] = self::encodeReviewImage($image);
+                [$content, $width, $height] = self::encodeUserPhoto($image);
                 $this->query('INSERT INTO product_review_images (review_id,position,width,height,content) VALUES (?,?,?,?,?)',
                     [$review, $index + 1, $width, $height, $content]);
             }
@@ -75,7 +75,7 @@ trait ProductReviews
         return $text;
     }
 
-    private static function encodeReviewImage(string $content): array
+    private static function encodeUserPhoto(string $content): array
     {
         $shape = strlen($content) <= self::REVIEW_IMAGE_BYTES ? @getimagesizefromstring($content) : false;
         if (!$shape || !in_array($shape['mime'], ['image/webp', 'image/jpeg', 'image/png'], true)
@@ -83,7 +83,7 @@ trait ProductReviews
             throw new RuleViolation('请上传 2 MiB 内的 JPEG、PNG 或 WebP 图片，最长边不超过 4096 像素。');
         }
         if (!function_exists('imagewebp')) {
-            throw new RuleViolation('晒单图片处理暂不可用，请稍后重试。');
+            throw new RuleViolation('图片处理暂不可用，请稍后重试。');
         }
         $image = @imagecreatefromstring($content);
         if (!$image) {

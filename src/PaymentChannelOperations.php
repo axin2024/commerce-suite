@@ -127,6 +127,11 @@ trait PaymentChannelOperations
             'return_refund' => self::validReturnReceipt($token, $reference, $original, $currency, $amount)
                 ? $this->confirmReturnReceipt($provider, $token, $reference, $original, $currency, $amount, $digest)
                 : throw new UnexpectedValueException('Invalid return refund fields.'),
+            'return_refund_processing', 'return_refund_failed' => $amount > 0
+                && self::validReturnReceipt($token, $reference, $original, $currency, $amount)
+                ? $this->recordReturnChannelStatus($provider, $token, $reference, $original, $amount,
+                    $type === 'return_refund_failed' ? 'failed' : 'processing')
+                : throw new UnexpectedValueException('Invalid interim return refund fields.'),
             'exception_refund' => $token === '' && self::validPaymentReference($original)
                 && self::validCaptureDetails($reference, $currency, $amount)
                 ? $this->confirmExceptionRefund($provider, $reference, $original, $currency, $amount, $digest)

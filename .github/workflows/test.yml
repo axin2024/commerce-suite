@@ -113,6 +113,15 @@ jobs:
           php bin/commerce.php migrate
           php bin/commerce.php seed
           php tests/product_reviews.php
+      - name: Check after-sales reservations and original-channel refunds
+        env:
+          COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4
+        run: |
+          php -r 'require "src/bootstrap.php"; database()->exec("CREATE DATABASE commerce_after_sales_test CHARACTER SET utf8mb4");'
+          export COMMERCE_DSN="${COMMERCE_DSN/commerce_suite_test/commerce_after_sales_test}"
+          php bin/commerce.php migrate
+          php bin/commerce.php seed
+          php tests/after_sales.php
       - name: Run catalog channel HTTP checks
         env:
           COMMERCE_DSN: mysql:host=127.0.0.1;port=${{ job.services.mysql.ports[3306] }};dbname=commerce_suite_test;charset=utf8mb4
